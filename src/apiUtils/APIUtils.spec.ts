@@ -2,7 +2,7 @@ import { createServer as createHttpServer, type Server as HttpServer } from "nod
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { createServer as createNetServer, connect as netConnect, type Server as NetServer } from "node:net";
 
-import { Log, LogLevels, Utils } from "../index.js";
+import { Detokeniser, JsonUtils, Log, LogLevels, Utils, XmlUtils } from "../index.js";
 import { APIUtils } from "./APIUtils.js";
 
 /**
@@ -852,6 +852,18 @@ describe("APIUtils.resolveRequestHTTPBody", () => {
       ).resolves.toBe('{"a":1,"b":"added"}');
     });
 
+    it("DELETE_MARKER (as resolveRequestBodyModifications would produce from a bare '_undefined') deletes the property end-to-end", async () => {
+      await expect(
+        APIUtils.resolveRequestHTTPBody("json", '{"a":1,"b":2}', [{ path: "$.a", value: JsonUtils.DELETE_MARKER }])
+      ).resolves.toBe('{"b":2}');
+    });
+
+    it("NULL_MARKER sets the property to a real null end-to-end", async () => {
+      await expect(
+        APIUtils.resolveRequestHTTPBody("json", '{"a":1}', [{ path: "$.a", value: JsonUtils.NULL_MARKER }])
+      ).resolves.toBe('{"a":null}');
+    });
+
     it("useJson5: true still throws on genuinely malformed input", async () => {
       await expect(APIUtils.resolveRequestHTTPBody("json", "{not valid", undefined, { useJson5: true })).rejects.toThrow();
     });
@@ -900,6 +912,24 @@ describe("APIUtils.resolveRequestHTTPBody", () => {
       await expect(APIUtils.resolveRequestHTTPBody("xml", "<a><b>1</a>"))
         .rejects.toThrow(/use kind 'text' instead of 'xml'/);
     });
+
+    it("a sentinel marker (never produced for XPath rows — request.steps.ts always passes recogniseSentinels: false there) is rejected the same way any other non-string, non-fragment value already is", async () => {
+      await expect(
+        APIUtils.resolveRequestHTTPBody("xml", "<a><b>1</b></a>", [{ path: "/a/b", value: JsonUtils.DELETE_MARKER }])
+      ).rejects.toThrow(/must be a string or a parsed XML fragment for kind 'xml'/);
+    });
+
+    it("an already-parsed XML fragment (xml: cast) replaces the matched element wholesale", async () => {
+      await expect(
+        APIUtils.resolveRequestHTTPBody("xml", "<a><b>1</b></a>", [{ path: "/a/b", value: XmlUtils.parse('<b wibble="wobble">new</b>') }])
+      ).resolves.toBe('<a><b wibble="wobble">new</b></a>');
+    });
+
+    it("an already-parsed XML fragment (xml: cast) creates a new element at a zero-match path", async () => {
+      await expect(
+        APIUtils.resolveRequestHTTPBody("xml", "<a/>", [{ path: "/a/c", value: XmlUtils.parse('<c wibble="wobble">more bye</c>') }])
+      ).resolves.toBe('<a><c wibble="wobble">more bye</c></a>');
+    });
   });
 });
 
@@ -944,6 +974,41 @@ describe("APIUtils.resolveLiteralRequestBody", () => {
     await expect(APIUtils.resolveLiteralRequestBody("bogus" as any, "x")).rejects.toThrow(
       /bodyKind.*can only be text \(default\), xml, json or yaml/
     );
+  });
+
+  it("detokenise: false (default) leaves <%...%> tokens untouched", async () => {
+    const result = await APIUtils.resolveLiteralRequestBody("text", "Ref-<%random|digits|3%>");
+    expect(result.body).toBe("Ref-<%random|digits|3%>");
+  });
+
+  it("detokenise: true resolves tokens in the raw text before the 'json' parse — a token doesn't break parsing", async () => {
+    // First digit from(123456789) (never '0', so never a leading zero — invalid JSON5,
+    // which would make this assertion fail intermittently); remaining digits from the
+    // plain 'digits' builtin, so '0' is still covered, just never in the leading position.
+    const result = await APIUtils.resolveLiteralRequestBody(
+      "json", '{"j": <%random|from(123456789)|1%><%random|digits|2%>}', undefined, true
+    );
+    const parsed = JSON.parse(result.body);
+    expect(String(parsed.j)).toMatch(/^[1-9][0-9]{2}$/);
+  });
+
+  it("detokenise: true resolves tokens before modifications are applied", async () => {
+    const result = await APIUtils.resolveLiteralRequestBody(
+      "json", '{"a": <%random|from(123456789)|1%><%random|digits|1%>}', [{ path: "$.b", value: "added" }], true
+    );
+    const parsed = JSON.parse(result.body);
+    expect(String(parsed.a)).toMatch(/^[1-9][0-9]$/);
+    expect(parsed.b).toBe("added");
+  });
+
+  it("detokenise: true on text with no tokens at all is a harmless no-op", async () => {
+    const result = await APIUtils.resolveLiteralRequestBody("text", "plain text", undefined, true);
+    expect(result.body).toBe("plain text");
+  });
+
+  it("rejects a non-boolean detokenise", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(APIUtils.resolveLiteralRequestBody("text", "x", undefined, "yes" as any)).rejects.toThrow(/detokenise/);
   });
 });
 
@@ -1012,6 +1077,68 @@ describe("APIUtils.resolveRequestBodyModifications", () => {
 
   it("an empty list resolves to an empty list", async () => {
     await expect(APIUtils.resolveRequestBodyModifications([])).resolves.toEqual([]);
+  });
+
+  it("detokenises each path by default", async () => {
+    Detokeniser.addCallback("fixed", () => "role");
+    await expect(APIUtils.resolveRequestBodyModifications([{ path: "$.<%fixed%>", value: "admin" }])).resolves.toEqual([
+      { path: "$.role", value: "admin" },
+    ]);
+    Detokeniser.resetCallbacks();
+  });
+
+  it("leaves a path's token text untouched when detokenisePath is explicitly false", async () => {
+    await expect(APIUtils.resolveRequestBodyModifications([{ path: "$.<%fixed%>", value: "admin" }], false)).resolves.toEqual([
+      { path: "$.<%fixed%>", value: "admin" },
+    ]);
+  });
+
+  it("detokenises JSON-Path independently of XPath — one call's own detokenisePath only affects that call", async () => {
+    Detokeniser.addCallback("fixed", () => "role");
+    const jsonPathOn = await APIUtils.resolveRequestBodyModifications([{ path: "$.<%fixed%>", value: "admin" }], true);
+    const xpathOff = await APIUtils.resolveRequestBodyModifications([{ path: "//<%fixed%>", value: "admin" }], false);
+    expect(jsonPathOn).toEqual([{ path: "$.role", value: "admin" }]);
+    expect(xpathOff).toEqual([{ path: "//<%fixed%>", value: "admin" }]);
+    Detokeniser.resetCallbacks();
+  });
+
+  it("rejects a non-boolean detokenisePath", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(APIUtils.resolveRequestBodyModifications([], "yes" as any)).rejects.toThrow(/\[detokenisePath\] not 'boolean' type/);
+  });
+
+  it("rejects a non-boolean recogniseSentinels", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(APIUtils.resolveRequestBodyModifications([], true, "yes" as any)).rejects.toThrow(/\[recogniseSentinels\] not 'boolean' type/);
+  });
+
+  describe("recogniseSentinels", () => {
+
+    it("defaults to true — a bare '_undefined'/'_null' Value cell resolves to the branded markers", async () => {
+      const result = await APIUtils.resolveRequestBodyModifications([
+        { path: "$.a", value: "_undefined" },
+        { path: "$.b", value: "_null" },
+      ]);
+      expect(result).toEqual([
+        { path: "$.a", value: JsonUtils.DELETE_MARKER },
+        { path: "$.b", value: JsonUtils.NULL_MARKER },
+      ]);
+    });
+
+    it("quoted 'json:\"_undefined\"' still resolves to the literal string, never a marker", async () => {
+      const result = await APIUtils.resolveRequestBodyModifications([{ path: "$.a", value: 'json:"_undefined"' }]);
+      expect(result).toEqual([{ path: "$.a", value: "_undefined" }]);
+    });
+
+    it("quoted 'json:\"_null\"' still resolves to the literal string, never a marker", async () => {
+      const result = await APIUtils.resolveRequestBodyModifications([{ path: "$.a", value: 'json:"_null"' }]);
+      expect(result).toEqual([{ path: "$.a", value: "_null" }]);
+    });
+
+    it("explicit false turns sentinel recognition off — '_undefined' resolves to the plain string instead", async () => {
+      const result = await APIUtils.resolveRequestBodyModifications([{ path: "$.a", value: "_undefined" }], true, false);
+      expect(result).toEqual([{ path: "$.a", value: "_undefined" }]);
+    });
   });
 });
 

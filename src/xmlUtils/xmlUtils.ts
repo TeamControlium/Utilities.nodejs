@@ -303,17 +303,28 @@ export class XmlUtils {
   }
 
   /**
-   * Sets, adds, or deletes a node within an XML document identified by an XPath
-   * expression. Mirrors {@link JsonUtils.updateJSONObject}'s role and shape as closely
-   * as the two domains allow.
+   * Sets, adds, deletes, or (via a parsed {@link XmlDocument} value) splices in a whole
+   * element within an XML document identified by an XPath expression. Mirrors
+   * {@link JsonUtils.updateJSONObject}'s role and shape as closely as the two domains
+   * allow.
    *
    * Operates on a deep clone of `currentDocument` — the original is not mutated.
    *
    * - The XPath must match zero or one node — **multiple matches always throw**,
-   *   regardless of whether this is a set, an add, or a delete.
-   * - If exactly **one** node matches, its value is set (element text content, or
-   *   attribute value) — or, if `value` is `"_undefined"`, the matched element (and its
-   *   subtree) or attribute is removed.
+   *   regardless of whether this is a set, an add, a delete, or a splice.
+   * - `value` is either plain text (a `string`) or an already-parsed `XmlDocument`
+   *   fragment — see {@link ValueExpression}'s `xml:` cast verb, which produces the
+   *   latter from well-formed text like `<c wibble="wobble">more bye</c>`.
+   * - If exactly **one** node matches:
+   *   - `value` a string — its value is set (element text content, or attribute
+   *     value) — or, if `value` is `"_undefined"`, the matched element (and its
+   *     subtree) or attribute is removed. Unchanged from before fragment values
+   *     existed.
+   *   - `value` an `XmlDocument` fragment — the matched node must be an **element**;
+   *     an attribute is always text-only, so targeting one with a fragment throws.
+   *     The fragment's own root element *replaces* the matched element wholesale, tag
+   *     name and all — same as `json:` freely replacing a JSON value's shape at an
+   *     existing path. Works for the document's own root element too.
    * - If **zero** nodes match and `value` is `"_undefined"`: a no-op — "ensure it is not
    *   there", not an error, same as {@link JsonUtils.updateJSONObject}.
    * - If **zero** nodes match and `value` is anything else, the path is walked step by
@@ -327,7 +338,8 @@ export class XmlUtils {
    *     - `@name` — creates a new attribute, but only directly onto an element that
    *       itself already resolved to exactly one existing node (this never triggers
    *       element-creation to build a missing ancestor just to hang an attribute off
-   *       it);
+   *       it). `value` must be a string here — a fragment throws, same text-only rule
+   *       as the one-match case above;
    *     - a plain name on the `preceding-sibling::`/`following-sibling::` axis, relative
    *       to an anchor that already resolved to exactly one existing node — creates the
    *       new element immediately before/after that anchor. This is what lets a caller
@@ -339,18 +351,29 @@ export class XmlUtils {
    *   and "zero matches" doesn't say *why*, so there is no single correct node to build
    *   (see this package's own design note for the worked example). Every step *below*
    *   the first created one cascades the same way — plain element names only, each
-   *   appended as the new child of the one just created. Every intermediate created
-   *   element is empty/structural; only the final leaf gets `value` as its text content.
+   *   appended as the new child of the one just created, always empty/structural
+   *   (never a fragment — only the final leaf can be one). The **final leaf** gets
+   *   `value`:
+   *     - a string — as its text content, unchanged from before.
+   *     - an `XmlDocument` fragment — the leaf step's own intended element name must
+   *       equal the fragment's root tag name, or this throws naming both (no silent
+   *       rename — the path and the fragment must agree on what's being created). The
+   *       fragment's root element, imported into this document, becomes the new node
+   *       directly, in place of creating an empty placeholder first.
    *
    * @param currentDocument - The source document to update (not mutated).
-   * @param pathString - A valid XPath expression identifying the node to set/add/delete.
-   * @param value - The value to set, as text. Pass `"_undefined"` (or
-   *   {@link SENTINEL_UNDEFINED}) to delete. XML has no native non-string leaf type
-   *   (unlike JSON) — element and attribute values are always text.
+   * @param pathString - A valid XPath expression identifying the node to set/add/delete/splice.
+   * @param value - The value to set, as text, or an already-parsed {@link XmlDocument}
+   *   fragment to splice in as a whole element. Pass `"_undefined"` (or
+   *   {@link SENTINEL_UNDEFINED}) to delete. XML has no native non-string scalar leaf
+   *   type (unlike JSON) — element/attribute *text* is always a plain string; an
+   *   `XmlDocument` value is never text, always a whole-element splice.
    * @returns A new, deep-cloned document with the change applied.
    * @throws {Error} If `currentDocument`/`pathString`/`value` are the wrong type, if the
-   *   XPath matches more than one node (at any step, for any operation), or if a
-   *   zero-match create needs a step this class cannot auto-create.
+   *   XPath matches more than one node (at any step, for any operation), if a zero-match
+   *   create needs a step this class cannot auto-create, if a fragment value targets (or
+   *   would create) an attribute, or if a fragment's root tag name disagrees with the
+   *   element name a zero-match create step would otherwise use.
    *
    * @example
    * XmlUtils.updateXMLDocument(XmlUtils.parse("<a><b>1</b></a>"), "/a/b", "2");
@@ -359,23 +382,35 @@ export class XmlUtils {
    * // => document serialising to "<a><b>new</b></a>"  (b created)
    * XmlUtils.updateXMLDocument(XmlUtils.parse("<a><b>1</b></a>"), "/a/b", "_undefined");
    * // => document serialising to "<a/>"
+   * XmlUtils.updateXMLDocument(XmlUtils.parse("<a><b>1</b></a>"), "/a/b", XmlUtils.parse('<b wibble="wobble">new</b>'));
+   * // => document serialising to '<a><b wibble="wobble">new</b></a>'  (b replaced, attribute and all)
+   * XmlUtils.updateXMLDocument(XmlUtils.parse("<a/>"), "/a/c", XmlUtils.parse('<c wibble="wobble">more bye</c>'));
+   * // => document serialising to '<a><c wibble="wobble">more bye</c></a>'  (c created from the fragment)
    */
-  static updateXMLDocument(currentDocument: XmlDocument, pathString: string, value: string): XmlDocument {
+  static updateXMLDocument(currentDocument: XmlDocument, pathString: string, value: string | XmlDocument): XmlDocument {
 
     ////////////////////////////////////////////////////
     //
     // Deep-clones currentDocument, resolves pathString to zero or one matching node on the
-    // clone, then either sets/deletes that one matching node, or — if nothing matched and
-    // this isn't a no-op delete — walks the path step by step from the root, creating
-    // whatever's missing (see this method's own doc comment for the full creation rule
-    // set). Any failure anywhere is caught, logged, and re-thrown with path-specific context.
+    // clone, then either sets/deletes/splices that one matching node, or — if nothing
+    // matched and this isn't a no-op delete — walks the path step by step from the root,
+    // creating whatever's missing (see this method's own doc comment for the full creation
+    // rule set). Any failure anywhere is caught, logged, and re-thrown with path-specific
+    // context.
 
-    // All three arguments must be the expected type — fail fast and clearly if not.
+    // currentDocument/pathString must be the expected type; value is either a string or an
+    // already-parsed XmlDocument fragment — isXml's own shape check (a real documentElement
+    // present) is what tells the two apart at runtime, not just a type-level assumption.
     Utils.assertShape(currentDocument, "nonNullObject", "XmlUtils.updateXMLDocument", "currentDocument");
     Utils.assertType(pathString, "string", "XmlUtils.updateXMLDocument", "pathString");
-    Utils.assertType(value, "string", "XmlUtils.updateXMLDocument", "value");
+    const isFragment = typeof value !== "string" && this.isXml(value);
+    if (typeof value !== "string" && !isFragment) {
+      Log.logErrorAndThrow(`Cannot XmlUtils.updateXMLDocument as [value] not 'string' or a parsed XmlDocument. Is [${Utils.describeValue(value)}]`);
+    }
 
-    Log.writeLine(LogLevels.TestDebug, `Setting [${pathString}] of XML document to [${value}]`);
+    // Loggable form: a fragment's own serialised text, since template-interpolating the
+    // XmlDocument object directly would print nothing useful.
+    Log.writeLine(LogLevels.TestDebug, `Setting [${pathString}] of XML document to [${isFragment ? this.serialize(value as XmlDocument) : value}]`);
 
     try {
       // Deep-clone currentDocument — everything from here on operates on the clone only, so
@@ -391,13 +426,17 @@ export class XmlUtils {
       }
 
       if (matches.length === 1) {
-        // Exactly one match — either delete it (SENTINEL_UNDEFINED) or set its value.
+        // Exactly one match — delete it (SENTINEL_UNDEFINED), splice a fragment in, or set
+        // its plain-text value.
         if (value === this.SENTINEL_UNDEFINED) {
           Log.writeLine(LogLevels.TestDebug, `value is _undefined so will delete node [${pathString}]`);
           deleteNode(matches[0].node);
+        } else if (isFragment) {
+          Log.writeLine(LogLevels.TestDebug, `value is an XML fragment so will replace node [${pathString}]`);
+          replaceWithFragment(workingDocument, matches[0].node, value as XmlDocument);
         } else {
           Log.writeLine(LogLevels.TestDebug, `Updating node [${pathString}] with value: ${value}`);
-          setNodeValue(matches[0].node, value);
+          setNodeValue(matches[0].node, value as string);
         }
         return workingDocument;
       }
@@ -568,6 +607,28 @@ function deleteNode(node: RawXmlNode): void {
 }
 
 /**
+ * Replaces `matchedNode` wholesale with `fragment`'s own root element, grafted into
+ * `document` — the one-match half of `xml:`'s "splice a whole element in" behaviour.
+ * `matchedNode` must be an element (never an attribute — attributes are always text,
+ * so there's nothing a whole-element fragment could sensibly replace there). Works
+ * identically whether `matchedNode` is the document's own root element or a descendant:
+ * `parentNode` is the owning element either way, or the `Document` itself for a root
+ * element — both support `replaceChild` the same way (verified directly against
+ * `slimdom`, not assumed).
+ */
+function replaceWithFragment(document: XmlDocument, matchedNode: RawXmlNode, fragment: XmlDocument): void {
+  if (matchedNode.nodeType === ATTRIBUTE_NODE) {
+    throw new Error("An XML fragment (xml:) can only replace an element — the matched node is an attribute, which can only ever hold text.");
+  }
+  const parent = matchedNode.parentNode;
+  if (Utils.isNull(parent)) {
+    throw new Error("Cannot splice an XML fragment in — the matched node has no parent.");
+  }
+  const imported = document.importNode(rootElementOf(fragment), true);
+  parent.replaceChild(imported, matchedNode);
+}
+
+/**
  * Splits an XPath expression into its `/`-separated top-level steps, ignoring any `/`
  * that appears inside a `[...]` predicate. A leading `/` (absolute path) produces a
  * leading empty segment, which is dropped — it marks "from the root", it is not itself a
@@ -606,11 +667,12 @@ function splitTopLevelSteps(pathString: string): string[] {
 
 /**
  * Walks `pathString` step by step from `document`'s root, creating from the first
- * zero-match step onward, and sets the final leaf to `value`. See
- * {@link XmlUtils.updateXMLDocument}'s own doc comment for the full rule set this
- * implements.
+ * zero-match step onward, and sets the final leaf to `value` — plain text, or (an
+ * `XmlDocument`) splices that fragment's own root element in directly, in place of
+ * creating an empty placeholder first. See {@link XmlUtils.updateXMLDocument}'s own doc
+ * comment for the full rule set this implements.
  */
-function createAlongPath(document: XmlDocument, pathString: string, value: string): void {
+function createAlongPath(document: XmlDocument, pathString: string, value: string | XmlDocument): void {
 
   ////////////////////////////////////////////////////
   //
@@ -657,11 +719,20 @@ function createAlongPath(document: XmlDocument, pathString: string, value: strin
     // Create every remaining step in turn, cascading downward from the current context —
     // each newly-created node becomes the parent context for the next one.
     for (let j = i; j < steps.length; j++) {
-      context = createOneStep(document, context, steps[j], j === i);
-      if (j === steps.length - 1) {
-        // The final leaf gets value as its actual content — every intermediate created
-        // node stays empty/structural.
-        setNodeValue(context, value);
+      const isFinalLeaf = j === steps.length - 1;
+      if (isFinalLeaf && typeof value !== "string") {
+        // Final leaf, and value is an XML fragment — splice the fragment's own root
+        // element in directly, instead of creating an empty placeholder and overwriting
+        // it (every intermediate created node above this is always a plain, empty,
+        // structural element, regardless of what the leaf turns out to be).
+        context = createFragmentLeaf(document, context, steps[j], j === i, value);
+      } else {
+        context = createOneStep(document, context, steps[j], j === i);
+        if (isFinalLeaf) {
+          // The final leaf gets value as its actual text content — every intermediate
+          // created node stays empty/structural.
+          setNodeValue(context, value as string);
+        }
       }
     }
     return;
@@ -760,4 +831,82 @@ function insertSibling(
   // inserting before "the node after anchor" (or at the end, if nextSibling is null).
   parent.insertBefore(element, axis === "preceding-sibling" ? anchor : anchor.nextSibling);
   return element;
+}
+
+/** `fragment`'s real root element — every `XmlDocument` reaching here came from `XmlUtils.parse`, which already guarantees one. */
+function rootElementOf(fragment: XmlDocument): RawXmlElement {
+  const rootElement = fragment.documentElement;
+  if (Utils.isNull(rootElement)) {
+    // Unreachable in practice, but this value crosses a public API boundary
+    // (ValueExpression's xml: cast) this file has no control over — guarded rather than
+    // asserted past.
+    throw new Error("XML fragment has no root element.");
+  }
+  return rootElement;
+}
+
+/**
+ * Throws unless `intendedName` (the leaf step's own element name — the plain name itself,
+ * or a sibling step's own name argument) equals `fragment`'s root tag — the "path and
+ * fragment must agree on what's being created" rule (see
+ * {@link XmlUtils.updateXMLDocument}'s own doc comment for why this throws rather than
+ * silently preferring one name over the other).
+ */
+function assertFragmentNameMatches(intendedName: string, fragment: XmlDocument): void {
+  const rootElement = rootElementOf(fragment);
+  if (rootElement.nodeName !== intendedName) {
+    throw new Error(
+      `Cannot create [${intendedName}] from an XML fragment whose own root element is [${rootElement.nodeName}] — ` +
+      "the path's intended element name and the fragment's own root tag must match exactly."
+    );
+  }
+}
+
+/**
+ * The fragment-splicing counterpart to {@link createOneStep}, used only for the final
+ * leaf of a create-cascade when `value` is an `XmlDocument` — see
+ * {@link XmlUtils.updateXMLDocument}'s own doc comment for the full rule set. Shares
+ * `createOneStep`'s own "attribute/sibling steps only as the first created step" and
+ * "plain element name always creatable" structure, but imports+inserts the fragment's
+ * own root element instead of creating an empty one.
+ */
+function createFragmentLeaf(document: XmlDocument, context: RawXmlNode, step: string, isFirstCreatedStep: boolean, fragment: XmlDocument): RawXmlNode {
+  // An attribute step can never receive a fragment, first created step or not —
+  // attributes are always text-only, same rule as the one-match replace case.
+  if (ATTRIBUTE_STEP.test(step)) {
+    throw new Error(`Cannot splice an XML fragment onto step [${step}] — attributes can only ever hold text.`);
+  }
+  if (PLAIN_ELEMENT_STEP.test(step)) {
+    // A plain element name is always creatable, at any depth — same as createOneStep's
+    // own unconditional first branch.
+    assertFragmentNameMatches(step, fragment);
+    if (context.nodeType !== ELEMENT_NODE) {
+      throw new Error(`Cannot create element [${step}] — its intended parent is not an element.`);
+    }
+    const imported = document.importNode(rootElementOf(fragment), true);
+    context.appendChild(imported);
+    return imported;
+  }
+  const siblingMatch = isFirstCreatedStep ? step.match(SIBLING_STEP) : null;
+  if (siblingMatch) {
+    // A preceding-sibling::/following-sibling:: step — only reachable here because
+    // isFirstCreatedStep is true, same "first created step only" rule as createOneStep.
+    const intendedName = siblingMatch[2];
+    assertFragmentNameMatches(intendedName, fragment);
+    const anchor = context;
+    const parent = anchor.parentNode;
+    if (Utils.isNull(parent)) {
+      throw new Error(`Cannot create [${siblingMatch[1]}::${intendedName}] — its anchor node has no parent.`);
+    }
+    const imported = document.importNode(rootElementOf(fragment), true);
+    parent.insertBefore(imported, siblingMatch[1] === "preceding-sibling" ? anchor : anchor.nextSibling);
+    return imported;
+  }
+  // Not a plain element name, or (first created step only) a sibling step — no sensible
+  // construction recipe for splicing a fragment onto this shape.
+  throw new Error(
+    `Cannot splice an XML fragment onto step [${step}] — not a plain element name` +
+    (isFirstCreatedStep ? ", or a preceding-sibling::/following-sibling:: step" : "") +
+    "."
+  );
 }

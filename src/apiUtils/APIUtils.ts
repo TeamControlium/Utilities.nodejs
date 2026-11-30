@@ -3,7 +3,8 @@ import net from 'node:net';
 import tls from 'node:tls';
 import type { Duplex } from 'node:stream';
 
-import { JsonUtils, Log, LogLevels, Utils, ValueExpression, XmlUtils, YamlUtils } from '../index.js';
+import { Detokeniser, JsonUtils, Log, LogLevels, Utils, ValueExpression, XmlUtils, YamlUtils } from '../index.js';
+import type { XmlDocument } from '../index.js';
 import { RawHttpResponseParser } from './rawHttpResponseParser.js';
 
 /**
@@ -929,13 +930,17 @@ export class APIUtils {
    *     {@link YamlUtils.parse} is always strict; see its own doc comment for why.
    * @returns The final body text, ready to use as a plain string.
    * @throws {Error} If `literalBody` doesn't parse as the declared `kind`, if `modifications`
-   *   is given for `kind: 'text'`, or if a `kind: 'xml'` modification's value isn't a string.
+   *   is given for `kind: 'text'`, or if a `kind: 'xml'` modification's value is neither a
+   *   string nor an already-parsed `XmlDocument` fragment (see
+   *   {@link XmlUtils.updateXMLDocument}'s own doc comment for what a fragment value does).
    *
    * @example
    * await APIUtils.resolveRequestHTTPBody('json', '{"name":"Bob"}', [{ path: '$.role', value: 'admin' }]);
    * await APIUtils.resolveRequestHTTPBody('json', '{name:"Bob"}', [], { useJson5: true }); // unquoted key
    * await APIUtils.resolveRequestHTTPBody('yaml', 'name: Bob\n', [{ path: '$.role', value: 'admin' }]);
    * await APIUtils.resolveRequestHTTPBody('text', 'plain text body');
+   * await APIUtils.resolveRequestHTTPBody('xml', '<a><b>1</b></a>', [{ path: '/a/b', value: XmlUtils.parse('<b x="y">2</b>') }]);
+   * // => '<a><b x="y">2</b></a>'  (b replaced wholesale by the fragment)
    */
   public static async resolveRequestHTTPBody(
     kind: 'json' | 'xml' | 'yaml' | 'text',
@@ -1016,14 +1021,25 @@ export class APIUtils {
         `well-formed XML before it's ever sent.`
       );
     }
-    // Apply each modification in order — XML content is always text, so a non-string
-    // value is rejected rather than silently stringified.
+    // Apply each modification in order — a value is either plain text (element/attribute
+    // content is always text) or an already-parsed XmlDocument fragment (ValueExpression's
+    // xml: cast) to splice in as a whole element. Anything else (e.g. a json:-cast
+    // object/number/boolean/marker landing on an XPath row) is rejected rather than
+    // silently stringified.
     for (const { path, value } of modifications ?? []) {
-      if (typeof value !== 'string') {
-        const errText = `APIUtils.resolveRequestHTTPBody: [modifications] value for path [${path}] must be a string for kind 'xml' — received ${typeof value}. XML element/attribute content is always text.`;
+      if (typeof value === 'string') {
+        doc = XmlUtils.updateXMLDocument(doc, path, value);
+        continue;
+      }
+      // Not a string — only an already-parsed XmlDocument fragment is valid here.
+      // isXml's own shape check (a real documentElement present) is what actually tells it
+      // apart from any other non-string value, not just a type-level assumption.
+      const isFragment = !Utils.isNull(value) && typeof value === 'object' && XmlUtils.isXml(value as XmlDocument);
+      if (!isFragment) {
+        const errText = `APIUtils.resolveRequestHTTPBody: [modifications] value for path [${path}] must be a string or a parsed XML fragment for kind 'xml' — received ${typeof value}. XML element/attribute text content is always a string; a whole-element splice is always an already-parsed XmlDocument.`;
         Log.logErrorAndThrow(errText);
       }
-      doc = XmlUtils.updateXMLDocument(doc, path, value);
+      doc = XmlUtils.updateXMLDocument(doc, path, value as XmlDocument);
     }
     return XmlUtils.serialize(doc);
   }
@@ -1056,6 +1072,16 @@ export class APIUtils {
    * @param literalBody - The body text as written/loaded, before any parsing.
    * @param modifications - Path/value overrides to apply after parsing — only meaningful for
    *   `'json'`/`'xml'`/`'yaml'` (mutating "opaque text" is a contradiction in terms).
+   * @param detokenise - When `true`, resolves every `<%...%>` token in `literalBody` via
+   *   {@link Detokeniser.doAsync} before anything else in this method runs — before the
+   *   `'json'`/`'xml'`/`'yaml'` parse below, and before `modifications` are applied (which
+   *   this method's own caller only ever does after this method returns). This ordering is
+   *   the entire point: a token like `<%random|digits|3%>` sitting inside a `'json'` body
+   *   (`{"a":<%random|digits|3%>}`) is not valid JSON on its own — detokenising first turns
+   *   it into plain digits (`{"a":482}`) before the JSON parser ever sees the literal token
+   *   text. Defaults to `false` — resolving tokens is the caller's explicit choice, never
+   *   automatic (see `@controlium/cucumber`'s `request.steps.ts`, where this is the
+   *   `detokenised` step wording).
    * @returns The final body string, plus the implied `Content-Type` (`undefined` for `text`).
    * @throws {Error} If `modifications` is given for a `'text'` (or default) body, or if
    *   `bodyKind` is anything other than the four recognised values.
@@ -1063,8 +1089,15 @@ export class APIUtils {
   public static async resolveLiteralRequestBody(
     bodyKind: 'json' | 'xml' | 'yaml' | 'text' | undefined,
     literalBody: string,
-    modifications?: APIUtils.RequestBodyModification[]
+    modifications?: APIUtils.RequestBodyModification[],
+    detokenise = false
   ): Promise<{ body: string; contentType: string | undefined }> {
+    Utils.assertType(detokenise, "boolean", "APIUtils.resolveLiteralRequestBody", "detokenise");
+    // Resolve tokens first, against the raw text exactly as written/loaded — see this
+    // method's own @param doc above for why this has to happen before the kind-specific
+    // parse below, not after.
+    const resolvedBody = detokenise ? await Detokeniser.doAsync(literalBody) : literalBody;
+
     if ((bodyKind ?? 'text') === 'text') {
       // Only reject a genuinely non-empty modifications list — matches
       // resolveRequestHTTPBody's own kind:'text' check (`modifications && modifications.length > 0`)
@@ -1078,21 +1111,21 @@ export class APIUtils {
           'APIUtils.resolveLiteralRequestBody: [modifications] can only be used with "json", "xml" or "yaml" body kind.'
         );
       }
-      return { body: await APIUtils.resolveRequestHTTPBody('text', literalBody), contentType: undefined };
+      return { body: await APIUtils.resolveRequestHTTPBody('text', resolvedBody), contentType: undefined };
     }
 
     if (bodyKind === 'json') {
-      const body = await APIUtils.resolveRequestHTTPBody('json', literalBody, modifications, { useJson5: true });
+      const body = await APIUtils.resolveRequestHTTPBody('json', resolvedBody, modifications, { useJson5: true });
       return { body, contentType: APIUtils.APPLICATION_JSON };
     }
 
     if (bodyKind === 'xml') {
-      const body = await APIUtils.resolveRequestHTTPBody('xml', literalBody, modifications);
+      const body = await APIUtils.resolveRequestHTTPBody('xml', resolvedBody, modifications);
       return { body, contentType: APIUtils.APPLICATION_XML };
     }
 
     if (bodyKind === 'yaml') {
-      const body = await APIUtils.resolveRequestHTTPBody('yaml', literalBody, modifications);
+      const body = await APIUtils.resolveRequestHTTPBody('yaml', resolvedBody, modifications);
       return { body, contentType: APIUtils.APPLICATION_YAML };
     }
 
@@ -1144,15 +1177,40 @@ export class APIUtils {
    *
    * @param rows - Raw path/value pairs, e.g. `{ path: '$.role', value: 'admin' }` or
    *   `{ path: '$.id', value: 'number:42' }`.
-   * @returns The same pairs, each `value` resolved to its final cast type.
+   * @param detokenisePath - When `true` (the default), each `row.path` is resolved via
+   *   {@link Detokeniser.doAsync} before being returned, same as the `Value` column's own
+   *   `detokenise` verb resolves tokens in a cell's value. This method has no idea whether
+   *   `path` is `JSON-Path` or `XPath` — that distinction, and which of the two settings
+   *   governs it, is the caller's job (see `@controlium/cucumber`'s `request.steps.ts`,
+   *   which resolves the right one before calling in and passes the result here). Defaults
+   *   to `true` — the opposite convention from {@link resolveLiteralRequestBody}'s own
+   *   `detokenise` parameter, which defaults to `false`; these are two separately-decided
+   *   settings, not a shared convention.
+   * @param recogniseSentinels - Passed straight through to {@link ValueExpression.parse}
+   *   (see its own doc comment) — a bare or `json:`-cast `Value` cell that resolves to
+   *   exactly `_undefined`/`_null` returns {@link JsonUtils.DELETE_MARKER}/
+   *   {@link JsonUtils.NULL_MARKER} instead of the plain string, so `updateJSONObject` can
+   *   tell a deliberate sentinel apart from an ordinary, quoted string that merely happens
+   *   to equal that text. Defaults to `true` — this method's only real caller is the
+   *   `JSON-Path` side of request-body modifications, where the sentinels are meant to
+   *   work by default; a caller resolving `XPath` rows instead must explicitly pass
+   *   `false` (see `request.steps.ts`'s own `resolveModifications`) — XML has no
+   *   equivalent of this capability yet, and a marker reaching `XmlUtils.updateXMLDocument`
+   *   would simply fail its own string-only check instead of doing anything useful.
+   * @returns The same pairs, each `value` resolved to its final cast type (or a sentinel
+   *   marker), each `path` detokenised unless `detokenisePath` was passed as `false`.
    */
   public static async resolveRequestBodyModifications(
-    rows: { path: string; value: string }[]
+    rows: { path: string; value: string }[],
+    detokenisePath = true,
+    recogniseSentinels = true
   ): Promise<APIUtils.RequestBodyModification[]> {
+    Utils.assertType(detokenisePath, "boolean", "APIUtils.resolveRequestBodyModifications", "detokenisePath");
+    Utils.assertType(recogniseSentinels, "boolean", "APIUtils.resolveRequestBodyModifications", "recogniseSentinels");
     return Promise.all(
       rows.map(async (row) => ({
-        path: row.path,
-        value: (await ValueExpression.parse(row.value, { useJson5: true })) as string | object | boolean | number | null,
+        path: detokenisePath ? await Detokeniser.doAsync(row.path) : row.path,
+        value: await ValueExpression.parse(row.value, { useJson5: true, recogniseSentinels }) as APIUtils.RequestBodyModification["value"],
       }))
     );
   }
@@ -1283,6 +1341,6 @@ export namespace APIUtils {
    */
   export type RequestBodyModification = {
     path: string;
-    value: string | object | boolean | number | null;
+    value: string | object | boolean | number | null | XmlDocument | typeof JsonUtils.DELETE_MARKER | typeof JsonUtils.NULL_MARKER;
   };
 }

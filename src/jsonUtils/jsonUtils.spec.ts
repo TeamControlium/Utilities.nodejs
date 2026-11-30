@@ -242,41 +242,64 @@ describe("JsonUtils.updateJSONObject", () => {
     });
 
     it("throws when deleting a path that matches more than one property", () => {
-      expect(() => JsonUtils.updateJSONObject({ items: [{ a: 1 }, { a: 2 }] }, "$.items[*].a", JsonUtils.SENTINEL_UNDEFINED))
+      expect(() => JsonUtils.updateJSONObject({ items: [{ a: 1 }, { a: 2 }] }, "$.items[*].a", JsonUtils.DELETE_MARKER))
         .toThrow(/matched \[2\]!  Expected zero or one match/);
     });
   });
 
-  describe("delete (SENTINEL_UNDEFINED)", () => {
+  describe("delete (DELETE_MARKER)", () => {
 
-    it("still deletes a property when given the SENTINEL_UNDEFINED constant's value", () => {
-      const result = JsonUtils.updateJSONObject({ a: 1, b: 2 }, "$.a", JsonUtils.SENTINEL_UNDEFINED);
+    it("deletes a property when given DELETE_MARKER", () => {
+      const result = JsonUtils.updateJSONObject({ a: 1, b: 2 }, "$.a", JsonUtils.DELETE_MARKER);
       expect(result).toEqual({ b: 2 });
     });
 
     it("deleting a property that does not exist is a no-op — 'ensure it is not there', not an error", () => {
-      const result = JsonUtils.updateJSONObject({ a: 1 }, "$.b", JsonUtils.SENTINEL_UNDEFINED);
+      const result = JsonUtils.updateJSONObject({ a: 1 }, "$.b", JsonUtils.DELETE_MARKER);
       expect(result).toEqual({ a: 1 });
     });
 
     it("deleting an already-absent nested property is also a no-op", () => {
-      const result = JsonUtils.updateJSONObject({ user: { name: "Bob" } }, "$.user.age", JsonUtils.SENTINEL_UNDEFINED);
+      const result = JsonUtils.updateJSONObject({ user: { name: "Bob" } }, "$.user.age", JsonUtils.DELETE_MARKER);
       expect(result).toEqual({ user: { name: "Bob" } });
     });
 
     it("removes an array element by index when the matched property is an array element", () => {
-      const result = JsonUtils.updateJSONObject({ items: [1, 2, 3] }, "$.items[1]", JsonUtils.SENTINEL_UNDEFINED);
+      const result = JsonUtils.updateJSONObject({ items: [1, 2, 3] }, "$.items[1]", JsonUtils.DELETE_MARKER);
       expect(result).toEqual({ items: [1, 3] });
     });
 
     it("deletes a property whose own name contains a '/' (JSON Pointer escapes this as '~1')", () => {
-      const result = JsonUtils.updateJSONObject({ "a/b": 1, c: 2 }, "$['a/b']", JsonUtils.SENTINEL_UNDEFINED);
+      const result = JsonUtils.updateJSONObject({ "a/b": 1, c: 2 }, "$['a/b']", JsonUtils.DELETE_MARKER);
       expect(result).toEqual({ c: 2 });
     });
 
     it("deletes a property whose own name contains a '~' (JSON Pointer escapes this as '~0')", () => {
-      const result = JsonUtils.updateJSONObject({ "a~b": 1, c: 2 }, "$['a~b']", JsonUtils.SENTINEL_UNDEFINED);
+      const result = JsonUtils.updateJSONObject({ "a~b": 1, c: 2 }, "$['a~b']", JsonUtils.DELETE_MARKER);
       expect(result).toEqual({ c: 2 });
+    });
+
+    it("a plain string '_undefined' is never recognised — just set literally, not deleted", () => {
+      const result = JsonUtils.updateJSONObject({ a: 1, b: 2 }, "$.a", JsonUtils.SENTINEL_UNDEFINED);
+      expect(result).toEqual({ a: "_undefined", b: 2 });
+    });
+  });
+
+  describe("set real null (NULL_MARKER) — never recognised via a plain string", () => {
+
+    it("sets an existing property to a real null when given NULL_MARKER", () => {
+      const result = JsonUtils.updateJSONObject({ a: 1 }, "$.a", JsonUtils.NULL_MARKER);
+      expect(result).toEqual({ a: null });
+    });
+
+    it("adds a new property as a real null when the path doesn't match yet — not idempotent-absent like delete", () => {
+      const result = JsonUtils.updateJSONObject({ a: 1 }, "$.b", JsonUtils.NULL_MARKER);
+      expect(result).toEqual({ a: 1, b: null });
+    });
+
+    it("a plain string '_null' is never recognised — just set literally, not turned into real null", () => {
+      const result = JsonUtils.updateJSONObject({ a: 1 }, "$.a", JsonUtils.SENTINEL_NULL);
+      expect(result).toEqual({ a: "_null" });
     });
   });
 });

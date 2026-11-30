@@ -821,6 +821,20 @@ describe("Detokeniser", () => {
       await expect(Detokeniser.doAsync("[[random|uppercaseletters|10]]")).resolves.toMatch(/^[A-Z]{10}$/);
     });
 
+    it("lowercase - alias for lowercaseletters", async () => {
+      await expect(Detokeniser.doAsync("[[random|lowercase|6]]")).resolves.toMatch(/^[a-z]{6}$/);
+    });
+
+    it("uppercase - alias for uppercaseletters", async () => {
+      await expect(Detokeniser.doAsync("[[random|uppercase|10]]")).resolves.toMatch(/^[A-Z]{10}$/);
+    });
+
+    it("Uppercase/upperCase/UppercaseLetters - alias matching is case-insensitive, same as every other verb/type", async () => {
+      await expect(Detokeniser.doAsync("[[random|Uppercase|3]]")).resolves.toMatch(/^[A-Z]{3}$/);
+      await expect(Detokeniser.doAsync("[[random|upperCase|3]]")).resolves.toMatch(/^[A-Z]{3}$/);
+      await expect(Detokeniser.doAsync("[[random|UppercaseLetters|3]]")).resolves.toMatch(/^[A-Z]{3}$/);
+    });
+
     it("alphanumerics - 10 characters", async () => {
       await expect(Detokeniser.doAsync("[[random|alphanumerics|10]]")).resolves.toMatch(/^[0-9a-zA-Z]{10}$/);
     });

@@ -287,6 +287,69 @@ describe("XmlUtils.updateXMLDocument", () => {
         .toThrow(/not a plain element name, an attribute \(@name\), or a preceding-sibling::\/following-sibling:: step/);
     });
   });
+
+  describe("one match — replace with an XML fragment (xml: cast)", () => {
+
+    it("replaces the matched element wholesale, including its own attributes", () => {
+      const result = XmlUtils.updateXMLDocument(XmlUtils.parse("<a><b>1</b></a>"), "/a/b", XmlUtils.parse('<c wibble="wobble">more bye</c>'));
+      expect(XmlUtils.serialize(result)).toBe('<a><c wibble="wobble">more bye</c></a>');
+    });
+
+    it("replaces the document's own root element", () => {
+      const result = XmlUtils.updateXMLDocument(XmlUtils.parse("<a><b>1</b></a>"), "/a", XmlUtils.parse('<z foo="bar">new root</z>'));
+      expect(XmlUtils.serialize(result)).toBe('<z foo="bar">new root</z>');
+    });
+
+    it("throws when the matched node is an attribute — attributes are always text-only", () => {
+      expect(() => XmlUtils.updateXMLDocument(XmlUtils.parse('<a id="1"/>'), "/a/@id", XmlUtils.parse("<c/>")))
+        .toThrow(/can only replace an element.*attribute.*only ever hold text/s);
+    });
+
+    it("throws when the path matches more than one node — same rule as any other operation", () => {
+      expect(() => XmlUtils.updateXMLDocument(XmlUtils.parse("<a><b>1</b><b>2</b></a>"), "/a/b", XmlUtils.parse("<c/>")))
+        .toThrow(/matched \[2\]! Expected zero or one match/);
+    });
+  });
+
+  describe("zero matches — create from an XML fragment (xml: cast)", () => {
+
+    it("creates a new child element from the fragment when its tag matches the path's own leaf name", () => {
+      const result = XmlUtils.updateXMLDocument(XmlUtils.parse("<a/>"), "/a/c", XmlUtils.parse('<c wibble="wobble">more bye</c>'));
+      expect(XmlUtils.serialize(result)).toBe('<a><c wibble="wobble">more bye</c></a>');
+    });
+
+    it("creates relative to a sibling anchor when the fragment's tag matches the sibling step's own name", () => {
+      const doc = XmlUtils.parse("<root><name>harry</name><role>admin</role></root>");
+      const result = XmlUtils.updateXMLDocument(doc, "/root/role/preceding-sibling::dept", XmlUtils.parse('<dept region="east">reception</dept>'));
+      expect(XmlUtils.serialize(result)).toBe('<root><name>harry</name><dept region="east">reception</dept><role>admin</role></root>');
+    });
+
+    it("throws, naming both, when the fragment's root tag disagrees with the path's own leaf element name", () => {
+      expect(() => XmlUtils.updateXMLDocument(XmlUtils.parse("<a/>"), "/a/newchild", XmlUtils.parse("<c>bye</c>")))
+        .toThrow(/Cannot create \[newchild\] from an XML fragment whose own root element is \[c\]/);
+    });
+
+    it("throws, naming both, on a sibling-anchored mismatch too", () => {
+      const doc = XmlUtils.parse("<root><role>admin</role></root>");
+      expect(() => XmlUtils.updateXMLDocument(doc, "/root/role/preceding-sibling::dept", XmlUtils.parse("<c>bye</c>")))
+        .toThrow(/Cannot create \[dept\] from an XML fragment whose own root element is \[c\]/);
+    });
+
+    it("throws when the zero-match leaf step is an attribute — a fragment can never create an attribute", () => {
+      expect(() => XmlUtils.updateXMLDocument(XmlUtils.parse("<role>admin</role>"), "/role/@wibble", XmlUtils.parse("<c/>")))
+        .toThrow(/attributes can only ever hold text/);
+    });
+
+    it("throws when a fragment is given on a sibling step below the first created step — only a plain element name is creatable there", () => {
+      expect(() => XmlUtils.updateXMLDocument(XmlUtils.parse("<root/>"), "/root/missing/preceding-sibling::dept", XmlUtils.parse("<dept>x</dept>")))
+        .toThrow(/not a plain element name/);
+    });
+
+    it("cascades through intermediate missing elements (always empty/structural), splicing the fragment in only at the final leaf", () => {
+      const result = XmlUtils.updateXMLDocument(XmlUtils.parse("<root/>"), "/root/a/b/c", XmlUtils.parse('<c wibble="wobble">deep</c>'));
+      expect(XmlUtils.serialize(result)).toBe('<root><a><b><c wibble="wobble">deep</c></b></a></root>');
+    });
+  });
 });
 
 describe("XmlUtils.transformAllValues", () => {

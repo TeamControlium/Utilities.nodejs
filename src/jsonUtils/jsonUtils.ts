@@ -20,13 +20,29 @@ export class JsonUtils {
   public static readonly SENTINEL_UNDEFINED = "_undefined";
 
   /**
-   * Sentinel value recognised by {@link resolveSentinels}: when a property's value is
-   * exactly this string, the property is set to a real `null` rather than the literal
-   * text `"_null"`. Exists because a plain table/config cell is always a string — there is
-   * no way to type an actual `null` into one — whereas a JSON literal or file can already express
-   * real `null` directly and has no need of this sentinel.
+   * Sentinel value recognised by {@link updateJSONObject} and {@link resolveSentinels}:
+   * when a property's value is exactly this string, the property is set to a real `null`
+   * rather than the literal text `"_null"`. Exists because a plain table/config cell is
+   * always a string — there is no way to type an actual `null` into one — whereas a JSON
+   * literal or file can already express real `null` directly and has no need of this
+   * sentinel.
    */
   public static readonly SENTINEL_NULL = "_null";
+
+  /**
+   * Marker {@link updateJSONObject} recognises as "delete this property". Unlike the plain
+   * string {@link SENTINEL_UNDEFINED}, a `Symbol` has no serialised form, so nothing a tester
+   * types can ever equal it by accident — only a caller holding this exact value can trigger
+   * a delete. Exists for `ValueExpression`'s `recogniseSentinels` option, which must
+   * distinguish a *deliberate* bare `_undefined` (this marker) from a *quoted* `"_undefined"`
+   * resolving to the ordinary string `"_undefined"` — both would be the same plain string by
+   * the time they reach `updateJSONObject`, with no way back to "was it quoted" once that's
+   * happened, which is exactly the ambiguity this marker exists to avoid letting arise.
+   */
+  public static readonly DELETE_MARKER = Symbol("JsonUtils.DELETE_MARKER");
+
+  /** {@link DELETE_MARKER}'s counterpart for {@link SENTINEL_NULL} — same reasoning, same caller. */
+  public static readonly NULL_MARKER = Symbol("JsonUtils.NULL_MARKER");
 
   /**
    * Returns the JSONPath path to the parent of the node addressed by the given path.
@@ -138,7 +154,7 @@ export class JsonUtils {
       // We rename the property by adding the property using the new name...
       updatedObject = this.updateJSONObject(updatedObject, pathToNewObject, objectBeingRenamed[0].value as string | number | boolean | object | null);
       // ... then deleting the property with the old name
-      updatedObject = this.updateJSONObject(updatedObject, pathToPropertyToRename, this.SENTINEL_UNDEFINED);
+      updatedObject = this.updateJSONObject(updatedObject, pathToPropertyToRename, this.DELETE_MARKER);
       return updatedObject;
     }
   }
@@ -468,9 +484,24 @@ export class JsonUtils {
    *
    * - If the property **exists**, its value is updated.
    * - If the property **does not exist**, it is added with the given value.
-   * - To **delete** a property, pass the string `"_undefined"` as the value.
-   *   Deleting a property that does not exist is a no-op — "ensure it is not there", not an
-   *   error — the result is the same either way: the property is absent.
+   * - To **delete** a property, pass {@link DELETE_MARKER}. Deleting a property that does
+   *   not exist is a no-op — "ensure it is not there", not an error — the result is the
+   *   same either way: the property is absent.
+   * - To set a property to a real `null`, pass {@link NULL_MARKER} (or just the literal JS
+   *   value `null` directly — both work identically; the marker exists for a caller that
+   *   only has a string to work with, e.g. `ValueExpression`'s own `recogniseSentinels`).
+   *
+   * **Only the markers are recognised — not the plain strings `"_undefined"`/`"_null"`.**
+   * This is deliberate, not an oversight: a plain string can never be told apart from
+   * ordinary data that happens to equal that text (e.g. a JSON string literal
+   * `"_undefined"` written on purpose), so recognising it here would make that ordinary
+   * value impossible to ever actually set. A marker has an identity nothing else can
+   * produce by accident, so it's the only safe signal. **This is a deliberate behaviour
+   * change** — calling this directly with the plain string `"_undefined"`/`"_null"` (as
+   * earlier versions of this method, and the exported `SENTINEL_UNDEFINED`/`SENTINEL_NULL`
+   * constants' own original purpose, both did) now just sets that literal string as the
+   * value, the same as any other string. Callers needing the old behaviour pass the marker
+   * instead — see {@link renameProperty}'s own internal call for the pattern.
    *
    * The JSONPath must match zero or one property — multiple matches will throw. This applies
    * regardless of whether the operation is a set, an add, or a delete.
@@ -480,32 +511,53 @@ export class JsonUtils {
    *
    * @param currentObject - The source object to update (not mutated).
    * @param pathString - A valid JSONPath expression identifying the property to set/add/delete.
-   * @param value - The value to set. Pass the string `"_undefined"` to delete the property.
+   * @param value - The value to set, or {@link DELETE_MARKER}/{@link NULL_MARKER} — see this
+   *   method's own doc comment above for why only the markers, never the plain sentinel
+   *   strings, trigger delete/null.
    * @returns A new deep-copied object with the change applied.
    * @throws {Error} If `currentObject` is not a valid JSON object, if the JSONPath matches
    *   more than one property, or if the value could not be verified after being set.
    *
    * @example
-   * JsonUtils.updateJSONObject({ a: 1 }, "$.a", 2);            // => { a: 2 }
-   * JsonUtils.updateJSONObject({ a: 1 }, "$.b", "hello");      // => { a: 1, b: "hello" }
-   * JsonUtils.updateJSONObject({ a: 1 }, "$.a", "_undefined"); // => {}
-   * JsonUtils.updateJSONObject({ a: 1 }, "$.b", "_undefined"); // => { a: 1 }  ($.b was already absent)
+   * JsonUtils.updateJSONObject({ a: 1 }, "$.a", 2);                          // => { a: 2 }
+   * JsonUtils.updateJSONObject({ a: 1 }, "$.b", "hello");                    // => { a: 1, b: "hello" }
+   * JsonUtils.updateJSONObject({ a: 1 }, "$.a", JsonUtils.DELETE_MARKER);    // => {}
+   * JsonUtils.updateJSONObject({ a: 1 }, "$.b", JsonUtils.DELETE_MARKER);    // => { a: 1 }  ($.b was already absent)
+   * JsonUtils.updateJSONObject({ a: 1 }, "$.a", JsonUtils.NULL_MARKER);      // => { a: null }
+   * JsonUtils.updateJSONObject({ a: 1 }, "$.a", "_undefined");               // => { a: "_undefined" }  (a plain string, not a marker — just an ordinary value)
    */
-  static updateJSONObject(currentObject: object, pathString: string, value: string | object | boolean | number | null): object {
+  static updateJSONObject(
+    currentObject: object,
+    pathString: string,
+    value: string | object | boolean | number | null | typeof JsonUtils.DELETE_MARKER | typeof JsonUtils.NULL_MARKER
+  ): object {
 
     ////////////////////////////////////////////////////
     //
     // Deep-copies currentObject, resolves pathString to zero or one matching property, then
-    // either adds, updates, or deletes (SENTINEL_UNDEFINED) that property on the copy —
-    // computing the target JSON Pointer differently depending on whether the path matched
-    // an existing property (reuse its own pointer) or nothing at all (derive a brand new
-    // pointer to add it at). Any failure anywhere is caught, optionally logged with full
-    // object/value detail, and re-thrown with path-specific context.
+    // either adds/updates it (to value, or to a real null for NULL_MARKER), or deletes it
+    // (DELETE_MARKER) on the copy — computing the target JSON Pointer differently depending
+    // on whether the path matched an existing property (reuse its own pointer) or nothing at
+    // all (derive a brand new pointer to add it at). Any failure anywhere is caught,
+    // optionally logged with full object/value detail, and re-thrown with path-specific
+    // context.
 
     // pathString must actually be a string — fail fast and clearly if not.
     Utils.assertType(pathString, "string", "JsonUtils.updateJSONObject", "pathString");
+    // Only the markers trigger delete/null — see this method's own doc comment for why a
+    // plain string equal to the old sentinel text is deliberately never enough.
+    const isDelete = value === this.DELETE_MARKER;
+    const isSetNull = value === this.NULL_MARKER;
+    // effectiveValue is what actually gets written for a non-delete outcome: a real null for
+    // the _null case, or value itself otherwise — by elimination, never a marker at this point
+    // (isDelete/isSetNull above already accounted for both), so the cast is safe.
+    const effectiveValue = isSetNull ? null : (value as string | object | boolean | number | null);
     let jsonPointer: string;
-    Log.writeLine(LogLevels.TestDebug, `Setting [${pathString}] of object to [${typeof value !== "object" ? value : "an object value"}]`);
+    // typeof a Symbol can't be template-interpolated directly (throws) — describeValue
+    // reports it safely as the bare string "symbol", same bounded-detail treatment "an object
+    // value" already gives a real object here.
+    const loggableValue = typeof value === "symbol" ? Utils.describeValue(value) : typeof value !== "object" ? value : "an object value";
+    Log.writeLine(LogLevels.TestDebug, `Setting [${pathString}] of object to [${loggableValue}]`);
 
     try {
       // Deep-copy currentObject via a JSON round-trip — everything from here on operates on
@@ -525,12 +577,15 @@ export class JsonUtils {
         throw new Error(`JSON Path [${pathString}] matched [${matchingProperties.length}]!  Expected zero or one match.`);
       } else if (matchingProperties.length === 0) {
         // No existing property matched the path.
-        if (value === this.SENTINEL_UNDEFINED) {
+        if (isDelete) {
           // Deleting something already absent is "ensure it is not there", not an error —
           // idempotent, same as the property never having existed in the first place.
           Log.writeLine(LogLevels.TestDebug, `[${pathString}] already absent — nothing to delete`);
           return modifiedObject;
         }
+        // _null falls through to the ordinary ADD path below, same as any other value — "set
+        // this to a real null" is a request for the property to exist, not for it to be
+        // absent, so there's no equivalent short-circuit to the delete branch's own.
         Log.writeLine(LogLevels.TestDebug, `no matching properties found - will ADD property [${pathString}]`);
         // No matches.  So work out what the Json pointer is and add it.  We prepend a period to denote path from the
         // top unless it's already rooted — a leading '$' (the JSONPath root token) or '[' (bracket notation) already
@@ -545,7 +600,7 @@ export class JsonUtils {
         Log.writeLine(LogLevels.TestDebug, "One matching property found - will update/delete property");
         jsonPointer = matchingProperties[0].pointer;
       }
-      if (value === this.SENTINEL_UNDEFINED) {
+      if (isDelete) {
         // Caller wants to delete the property identified by jsonPointer. Work out the final
         // path segment (the property/index name itself) from the pointer. JSON Pointer (RFC
         // 6901) escapes any literal '/' in a segment as '~1' and any literal '~' as '~0' — so
@@ -586,18 +641,19 @@ export class JsonUtils {
           }
         }
       } else {
-        // Caller wants to set (add or update) the property identified by jsonPointer to value.
+        // Caller wants to set (add or update) the property identified by jsonPointer to
+        // effectiveValue — real null for the _null sentinel/marker, value itself otherwise.
         Log.writeLine(
           LogLevels.FrameworkInformation,
-          `Updating or adding property [${jsonPointer}] with value: ${typeof value === "object" ? "\n" + JSON.stringify(value as object, null, 2) : value}`
+          `Updating or adding property [${jsonPointer}] with value: ${typeof effectiveValue === "object" ? "\n" + JSON.stringify(effectiveValue as object, null, 2) : effectiveValue}`
         );
-        JSONPointer.set(modifiedObject, jsonPointer, value);
+        JSONPointer.set(modifiedObject, jsonPointer, effectiveValue);
         // Read the value straight back and verify it really did get set to what was asked —
         // a defensive check against jsonPointer being subtly wrong (e.g. a bad path-to-array
         // conversion) silently no-op'ing instead of throwing.
         const setValue = JSONPointer.get(modifiedObject, jsonPointer);
-        if (setValue !== value) {
-          const errMessage = `After setting [${pathString}] to value: ${typeof value === "object" ? "\n" + JSON.stringify(value as object, null, 2) : `[${value}]`}\nCheck showed it was now:  ${typeof setValue === "object" ? "\n" + JSON.stringify(setValue as object, null, 2) : `[${setValue}]`}`;
+        if (setValue !== effectiveValue) {
+          const errMessage = `After setting [${pathString}] to value: ${typeof effectiveValue === "object" ? "\n" + JSON.stringify(effectiveValue as object, null, 2) : `[${effectiveValue}]`}\nCheck showed it was now:  ${typeof setValue === "object" ? "\n" + JSON.stringify(setValue as object, null, 2) : `[${setValue}]`}`;
           Log.logErrorAndThrow(errMessage);
         }
       }
@@ -611,7 +667,7 @@ export class JsonUtils {
       if (Log.loggingLevel < LogLevels.TestInformation) {
         Log.writeLine(
           LogLevels.Error,
-          `${errText}\nValue:${typeof value === "object" ? JSON.stringify(value as object, null, 2) : value}\nObject:\n${JSON.stringify(
+          `${errText}\nValue:${typeof value === "object" ? JSON.stringify(value as object, null, 2) : loggableValue}\nObject:\n${JSON.stringify(
             currentObject,
             null,
             2

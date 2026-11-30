@@ -13,8 +13,8 @@ import { findLeadingParenCall } from "./verbArgGrammar.js";
  * |---|---|---|---|
  * | `digits` | count, optional (default: 1) | `<%random\|digits\|6%>` | `482910` |
  * | `letters` | count, optional (default: 1) | `<%random\|letters\|4%>` | `xKpQ` |
- * | `lowercaseletters` | count, optional (default: 1) | `<%random\|lowercaseletters\|4%>` | `xkpq` |
- * | `uppercaseletters` | count, optional (default: 1) | `<%random\|uppercaseletters\|4%>` | `XKPQ` |
+ * | `lowercaseletters` (or `lowercase`) | count, optional (default: 1) | `<%random\|lowercase\|4%>` | `xkpq` |
+ * | `uppercaseletters` (or `uppercase`) | count, optional (default: 1) | `<%random\|uppercase\|4%>` | `XKPQ` |
  * | `alphanumerics` | count, optional (default: 1) | `<%random\|alphanumerics\|8%>` | `a3Kx92Zp` |
  * | `from(<chars>)` | count (exact), optional (default: 1) | `<%random\|from(aeiou)\|3%>` | `ioa` |
  * | `from('a','b',...)` | max total characters, optional (default: no limit) | `<%random\|from('cat','dog')\|3%>` | `cat` or `dog` |
@@ -138,10 +138,17 @@ function doRandomToken(context: Detokeniser.VerbContext): string {
         case "letters":
           select = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
           break;
+        // "lowercase"/"uppercase" are accepted as shorthand aliases for
+        // "lowercaseletters"/"uppercaseletters" — same set either way, just a shorter name
+        // to type. Verb matching is already case-insensitive (verb is lowercased above), so
+        // this also covers every casing of either spelling (Uppercase, upperCase, UPPERCASE,
+        // UppercaseLetters, etc.).
         case "lowercaseletters":
+        case "lowercase":
           select = "abcdefghijklmnopqrstuvwxyz";
           break;
         case "uppercaseletters":
+        case "uppercase":
           select = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
           break;
         case "digits":
@@ -152,7 +159,7 @@ function doRandomToken(context: Detokeniser.VerbContext): string {
           break;
         default:
           // Verb wasn't a recognised named set, and didn't start with "from(" either.
-          throw new Error(`Unrecognised random Type [${typeAndLengthOrFormat[0]}] - Expect letters, lowercaseletters, uppercaseletters digits or alphanumerics`);
+          throw new Error(`Unrecognised random Type [${typeAndLengthOrFormat[0]}] - Expect letters, lowercaseletters (or lowercase), uppercaseletters (or uppercase), digits or alphanumerics`);
       }
     }
     // The second (length/count) part is optional everywhere now — quoted-string-list mode
