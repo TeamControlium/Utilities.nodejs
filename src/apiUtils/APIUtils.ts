@@ -918,6 +918,12 @@ export class APIUtils {
    *   serialise back to a string. `'text'` is returned verbatim — never parsed or mutated,
    *   matching this package's "opaque text" convention.
    * @param literalBody - The literal body text, exactly as written in the step/test.
+   *   `undefined` is only valid for `kind: 'xml'` — see {@link XmlUtils.updateXMLDocument}'s
+   *   own doc comment on starting from nothing: JSON/YAML's own "start fresh" case is just
+   *   an ordinary literal (`'{}'`), since both already have an unambiguous empty-but-valid
+   *   form a caller can type directly; XML has none, so `undefined` is the only way to ask
+   *   for it, and `modifications` must then create the root itself (empty with nothing to
+   *   create it is rejected, not silently serialised as nothing).
    * @param modifications - Path/value overrides to apply before serialising. Illegal for
    *   `kind: 'text'` — there's no structure to mutate against an opaque literal.
    * @param options - Optional settings (only meaningful for `kind: 'json'`):
@@ -941,16 +947,23 @@ export class APIUtils {
    * await APIUtils.resolveRequestHTTPBody('text', 'plain text body');
    * await APIUtils.resolveRequestHTTPBody('xml', '<a><b>1</b></a>', [{ path: '/a/b', value: XmlUtils.parse('<b x="y">2</b>') }]);
    * // => '<a><b x="y">2</b></a>'  (b replaced wholesale by the fragment)
+   * await APIUtils.resolveRequestHTTPBody('xml', undefined, [{ path: '/a', value: 'updated' }]);
+   * // => '<a>updated</a>'  (root created from nothing)
    */
   public static async resolveRequestHTTPBody(
     kind: 'json' | 'xml' | 'yaml' | 'text',
-    literalBody: string,
+    literalBody: string | undefined,
     modifications?: Array<APIUtils.RequestBodyModification>,
     options?: { useJson5?: boolean }
   ): Promise<string> {
-    Utils.assertType(literalBody, "string", "APIUtils.resolveRequestHTTPBody", "literalBody");
+    // undefined is only ever valid for kind 'xml' (see this method's own @param doc above) —
+    // every other kind still requires a real string, asserted within each branch below
+    // (rather than once here) so TypeScript narrows literalBody to string within that
+    // branch's own code, instead of carrying the wider 'string | undefined' type into
+    // branches that can never actually see undefined.
 
     if (kind === 'text') {
+      Utils.assertType(literalBody, "string", "APIUtils.resolveRequestHTTPBody", "literalBody");
       // Opaque text has no structure to apply path/value modifications against — reject
       // outright rather than silently ignoring them.
       if (modifications && modifications.length > 0) {
@@ -962,6 +975,7 @@ export class APIUtils {
     }
 
     if (kind === 'json') {
+      Utils.assertType(literalBody, "string", "APIUtils.resolveRequestHTTPBody", "literalBody");
       // Parse (optionally JSON5-lenient), then apply every path/value override in order
       // before re-serialising to strict JSON text.
       let body: object;
@@ -987,6 +1001,7 @@ export class APIUtils {
     }
 
     if (kind === 'yaml') {
+      Utils.assertType(literalBody, "string", "APIUtils.resolveRequestHTTPBody", "literalBody");
       // Same shape as 'json' above — YAML parses to the identical plain-object/array/
       // scalar tree, so the same JSON-Path-based modification logic applies unchanged;
       // only the final serialisation step differs.
@@ -1008,18 +1023,23 @@ export class APIUtils {
       return YamlUtils.stringify(body);
     }
 
-    // kind === 'xml'.
-    let doc: ReturnType<typeof XmlUtils.parse>;
-    try {
-      doc = XmlUtils.parse(literalBody);
-    } catch (err) {
-      // Same reasoning as the 'json' branch above — see its own comment.
-      Log.logErrorAndThrow(
-        `APIUtils.resolveRequestHTTPBody: ${Utils.errorMessage(err)} — if this body is ` +
-        `deliberately malformed (e.g. testing the AUT's own error handling), use kind ` +
-        `'text' instead of 'xml': 'xml' always parses and validates the literal text as ` +
-        `well-formed XML before it's ever sent.`
-      );
+    // kind === 'xml'. literalBody undefined means "start from nothing" — see this method's
+    // own @param doc above; doc stays undefined until the first modification creates a root.
+    let doc: ReturnType<typeof XmlUtils.parse> | undefined;
+    if (Utils.isUndefined(literalBody)) {
+      doc = undefined;
+    } else {
+      try {
+        doc = XmlUtils.parse(literalBody);
+      } catch (err) {
+        // Same reasoning as the 'json' branch above — see its own comment.
+        Log.logErrorAndThrow(
+          `APIUtils.resolveRequestHTTPBody: ${Utils.errorMessage(err)} — if this body is ` +
+          `deliberately malformed (e.g. testing the AUT's own error handling), use kind ` +
+          `'text' instead of 'xml': 'xml' always parses and validates the literal text as ` +
+          `well-formed XML before it's ever sent.`
+        );
+      }
     }
     // Apply each modification in order — a value is either plain text (element/attribute
     // content is always text) or an already-parsed XmlDocument fragment (ValueExpression's
@@ -1040,6 +1060,15 @@ export class APIUtils {
         Log.logErrorAndThrow(errText);
       }
       doc = XmlUtils.updateXMLDocument(doc, path, value as XmlDocument);
+    }
+    if (Utils.isUndefined(doc)) {
+      // Started from nothing (literalBody undefined) and no modification ever created a
+      // root — there is nothing to serialise. Distinct from a genuine bug: this is always a
+      // caller mistake (an empty/missing modifications list against a body with no literal
+      // base at all), so it gets its own clear message rather than XmlUtils.serialize's own
+      // generic type error.
+      const errText = `APIUtils.resolveRequestHTTPBody: kind 'xml' with no literalBody and no [modifications] that create a root — there is nothing to serialise.`;
+      Log.logErrorAndThrow(errText);
     }
     return XmlUtils.serialize(doc);
   }
@@ -1069,7 +1098,10 @@ export class APIUtils {
    * for why.
    *
    * @param bodyKind - `'text'` (default, opaque) / `'json'` / `'xml'` / `'yaml'`.
-   * @param literalBody - The body text as written/loaded, before any parsing.
+   * @param literalBody - The body text as written/loaded, before any parsing. `undefined` is
+   *   only valid for `bodyKind: 'xml'` — see {@link resolveRequestHTTPBody}'s own doc
+   *   comment on starting from nothing. `detokenise` is skipped entirely when `undefined`
+   *   (nothing to detokenise), regardless of its own value.
    * @param modifications - Path/value overrides to apply after parsing — only meaningful for
    *   `'json'`/`'xml'`/`'yaml'` (mutating "opaque text" is a contradiction in terms).
    * @param detokenise - When `true`, resolves every `<%...%>` token in `literalBody` via
@@ -1088,15 +1120,16 @@ export class APIUtils {
    */
   public static async resolveLiteralRequestBody(
     bodyKind: 'json' | 'xml' | 'yaml' | 'text' | undefined,
-    literalBody: string,
+    literalBody: string | undefined,
     modifications?: APIUtils.RequestBodyModification[],
     detokenise = false
   ): Promise<{ body: string; contentType: string | undefined }> {
     Utils.assertType(detokenise, "boolean", "APIUtils.resolveLiteralRequestBody", "detokenise");
     // Resolve tokens first, against the raw text exactly as written/loaded — see this
     // method's own @param doc above for why this has to happen before the kind-specific
-    // parse below, not after.
-    const resolvedBody = detokenise ? await Detokeniser.doAsync(literalBody) : literalBody;
+    // parse below, not after. Skipped entirely when literalBody is undefined (xml, starting
+    // from nothing) — there is no text to detokenise, regardless of what detokenise itself is.
+    const resolvedBody = (detokenise && !Utils.isUndefined(literalBody)) ? await Detokeniser.doAsync(literalBody) : literalBody;
 
     if ((bodyKind ?? 'text') === 'text') {
       // Only reject a genuinely non-empty modifications list — matches

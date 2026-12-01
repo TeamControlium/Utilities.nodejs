@@ -1,4 +1,4 @@
-import { parseXmlDocument, XMLSerializer } from "slimdom";
+import { parseXmlDocument, XMLDocument, XMLSerializer } from "slimdom";
 import type { Attr as RawXmlAttr, Document as RawXmlDocument, Element as RawXmlElement, Node as RawXmlNode, Text as RawXmlText } from "slimdom";
 import fontoxpath from "fontoxpath";
 import { XMLValidator } from "fast-xml-parser";
@@ -28,6 +28,7 @@ export type XmlDocument = RawXmlDocument;
 const ELEMENT_NODE = 1;
 const ATTRIBUTE_NODE = 2;
 const TEXT_NODE = 3;
+const DOCUMENT_NODE = 9;
 
 /**
  * A bare name, permissive about a single namespace prefix (`a:foo`) — this package never
@@ -310,6 +311,15 @@ export class XmlUtils {
    *
    * Operates on a deep clone of `currentDocument` — the original is not mutated.
    *
+   * `currentDocument` may be `undefined` — unlike {@link JsonUtils.updateJSONObject}, which
+   * takes a caller-supplied starting object (an empty `{}` for "start fresh" is just an
+   * ordinary, already-valid argument there), XML has no equivalent empty-but-valid document
+   * a caller could construct and pass in themselves — see {@link XmlUtils.parse}'s own doc
+   * comment. Passing `undefined` here is the one way to start genuinely empty: this method
+   * builds a rootless document internally and lets the path's own first step create the
+   * root element, the same "first zero-match step creates" cascade described below, just
+   * with the root itself as that first created step instead of being refused.
+   *
    * - The XPath must match zero or one node — **multiple matches always throw**,
    *   regardless of whether this is a set, an add, a delete, or a splice.
    * - `value` is either plain text (a `string`) or an already-parsed `XmlDocument`
@@ -328,8 +338,11 @@ export class XmlUtils {
    * - If **zero** nodes match and `value` is `"_undefined"`: a no-op — "ensure it is not
    *   there", not an error, same as {@link JsonUtils.updateJSONObject}.
    * - If **zero** nodes match and `value` is anything else, the path is walked step by
-   *   step from the document's root (which must already exist and match the path's
-   *   first step — this never fabricates a document's root). Any step — predicate-bearing
+   *   step from the document's root. When `currentDocument` was given, that root must
+   *   already exist and match the path's first step — this never *replaces* an existing,
+   *   mismatched root with a fabricated one (a typo'd path must throw, not silently build
+   *   an unrelated document). When `currentDocument` was `undefined`, there is no existing
+   *   root to mismatch against, so the first step creates it instead. Any step — predicate-bearing
    *   or not — that resolves against *existing* data to exactly one node is fine to
    *   descend through; a predicate evaluated against real data is just an ordinary
    *   query. The **first** step that comes back zero-match must be one of:
@@ -361,7 +374,8 @@ export class XmlUtils {
    *       fragment's root element, imported into this document, becomes the new node
    *       directly, in place of creating an empty placeholder first.
    *
-   * @param currentDocument - The source document to update (not mutated).
+   * @param currentDocument - The source document to update (not mutated), or `undefined` to
+   *   start from a genuinely empty document and let the path's first step create the root.
    * @param pathString - A valid XPath expression identifying the node to set/add/delete/splice.
    * @param value - The value to set, as text, or an already-parsed {@link XmlDocument}
    *   fragment to splice in as a whole element. Pass `"_undefined"` (or
@@ -386,22 +400,28 @@ export class XmlUtils {
    * // => document serialising to '<a><b wibble="wobble">new</b></a>'  (b replaced, attribute and all)
    * XmlUtils.updateXMLDocument(XmlUtils.parse("<a/>"), "/a/c", XmlUtils.parse('<c wibble="wobble">more bye</c>'));
    * // => document serialising to '<a><c wibble="wobble">more bye</c></a>'  (c created from the fragment)
+   * XmlUtils.updateXMLDocument(undefined, "/a", "updated");
+   * // => document serialising to "<a>updated</a>"  (root created from nothing)
    */
-  static updateXMLDocument(currentDocument: XmlDocument, pathString: string, value: string | XmlDocument): XmlDocument {
+  static updateXMLDocument(currentDocument: XmlDocument | undefined, pathString: string, value: string | XmlDocument): XmlDocument {
 
     ////////////////////////////////////////////////////
     //
-    // Deep-clones currentDocument, resolves pathString to zero or one matching node on the
-    // clone, then either sets/deletes/splices that one matching node, or — if nothing
-    // matched and this isn't a no-op delete — walks the path step by step from the root,
-    // creating whatever's missing (see this method's own doc comment for the full creation
-    // rule set). Any failure anywhere is caught, logged, and re-thrown with path-specific
-    // context.
+    // Starts from either a deep clone of currentDocument, or (currentDocument undefined) a
+    // brand-new, genuinely rootless document. Resolves pathString to zero or one matching
+    // node on that working document, then either sets/deletes/splices that one matching
+    // node, or — if nothing matched and this isn't a no-op delete — walks the path step by
+    // step from the root, creating whatever's missing, including the root itself when there
+    // wasn't one to begin with (see this method's own doc comment for the full creation rule
+    // set). Any failure anywhere is caught, logged, and re-thrown with path-specific context.
 
-    // currentDocument/pathString must be the expected type; value is either a string or an
-    // already-parsed XmlDocument fragment — isXml's own shape check (a real documentElement
-    // present) is what tells the two apart at runtime, not just a type-level assumption.
-    Utils.assertShape(currentDocument, "nonNullObject", "XmlUtils.updateXMLDocument", "currentDocument");
+    // currentDocument, when given, must be the expected shape; pathString always must be a
+    // string. value is either a string or an already-parsed XmlDocument fragment — isXml's
+    // own shape check (a real documentElement present) is what tells the two apart at
+    // runtime, not just a type-level assumption.
+    if (!Utils.isUndefined(currentDocument)) {
+      Utils.assertShape(currentDocument, "nonNullObject", "XmlUtils.updateXMLDocument", "currentDocument");
+    }
     Utils.assertType(pathString, "string", "XmlUtils.updateXMLDocument", "pathString");
     const isFragment = typeof value !== "string" && this.isXml(value);
     if (typeof value !== "string" && !isFragment) {
@@ -413,9 +433,12 @@ export class XmlUtils {
     Log.writeLine(LogLevels.TestDebug, `Setting [${pathString}] of XML document to [${isFragment ? this.serialize(value as XmlDocument) : value}]`);
 
     try {
-      // Deep-clone currentDocument — everything from here on operates on the clone only, so
-      // the caller's own document is never mutated.
-      const workingDocument = currentDocument.cloneNode(true) as XmlDocument;
+      // Deep-clone currentDocument when given — everything from here on operates on the
+      // clone only, so the caller's own document is never mutated. With no currentDocument
+      // at all, start from a fresh, genuinely rootless document instead — there's nothing to
+      // clone, and nowhere else in this package that can hand back an "empty but valid" XML
+      // document the way JSON's {} already is one (see this method's own doc comment).
+      const workingDocument = Utils.isUndefined(currentDocument) ? new XMLDocument() : (currentDocument.cloneNode(true) as XmlDocument);
       // Resolve how many nodes the path currently matches — zero (no-op delete, or create),
       // one (update or delete), or more than one (ambiguous, refuse).
       const matches = this.getNodesMatchingPath(workingDocument, pathString);
@@ -709,13 +732,17 @@ function createAlongPath(document: XmlDocument, pathString: string, value: strin
     }
 
     // Zero matches at this step — this is where creation starts.
-    if (i === 0) {
-      // The very first step (the document's root) can never be auto-created — there's no
-      // sensible "create a root" operation.
+    if (i === 0 && !Utils.isNull(document.documentElement)) {
+      // The document already has a root — just not one matching this path's first step.
+      // Never silently replace it with a fabricated one; a typo'd path must throw, not
+      // build an unrelated document in its place.
       throw new Error(
         `XPath [${pathString}] — the document's root ([${step}]) does not exist; auto-creation never fabricates a document root.`
       );
     }
+    // i === 0 here with document.documentElement already null falls through to the cascade
+    // below — updateXMLDocument was called with no currentDocument, so there's no existing
+    // root to mismatch against, and this step creates the root itself.
     // Create every remaining step in turn, cascading downward from the current context —
     // each newly-created node becomes the parent context for the next one.
     for (let j = i; j < steps.length; j++) {
@@ -784,10 +811,18 @@ function createOneStep(document: XmlDocument, context: RawXmlNode, step: string,
   );
 }
 
-/** Creates a new element named `name`, appended as `context`'s last child — `context` must itself be an element. */
+/**
+ * Creates a new element named `name`, appended as `context`'s last child — `context` must
+ * be an element, or (creating a document's own root) the document itself when it has no
+ * root element yet — see {@link XmlUtils.updateXMLDocument}'s own doc comment on starting
+ * from nothing.
+ */
 function appendNewElement(document: XmlDocument, context: RawXmlNode, name: string): RawXmlNode {
-  // Only an element can have element children — refuse otherwise.
-  if (context.nodeType !== ELEMENT_NODE) {
+  // An element can always have element children. The only other legitimate parent is the
+  // document itself, and only when it genuinely has no root yet — appending there is what
+  // creates that root.
+  const isRootlessDocument = context.nodeType === DOCUMENT_NODE && Utils.isNull((context as XmlDocument).documentElement);
+  if (context.nodeType !== ELEMENT_NODE && !isRootlessDocument) {
     throw new Error(`Cannot create element [${name}] — its intended parent is not an element.`);
   }
   const element = document.createElement(name);
@@ -880,7 +915,10 @@ function createFragmentLeaf(document: XmlDocument, context: RawXmlNode, step: st
     // A plain element name is always creatable, at any depth — same as createOneStep's
     // own unconditional first branch.
     assertFragmentNameMatches(step, fragment);
-    if (context.nodeType !== ELEMENT_NODE) {
+    // Same rootless-document allowance as createOneStep/appendNewElement — splicing a
+    // fragment in as the document's own root, when it has none yet.
+    const isRootlessDocument = context.nodeType === DOCUMENT_NODE && Utils.isNull((context as XmlDocument).documentElement);
+    if (context.nodeType !== ELEMENT_NODE && !isRootlessDocument) {
       throw new Error(`Cannot create element [${step}] — its intended parent is not an element.`);
     }
     const imported = document.importNode(rootElementOf(fragment), true);

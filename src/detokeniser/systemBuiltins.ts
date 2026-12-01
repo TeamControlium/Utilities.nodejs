@@ -6,12 +6,12 @@ import type { Detokeniser } from "./detokeniser.js";
  * API — only imported by `detokeniser.ts` to register it as a built-in handler.
  *
  * Parameters are given as JSON key/value pairs after the delimiter. Resolution order:
- * process env → npm config → context parameters → default value.
+ * process env → npm config → test runner parameters → default value.
  * ```
  * <%setting|processEnvName: "MY_VAR"%>
  * <%setting|processEnvName: "MY_VAR", defaultValue: "fallback"%>
  * <%setting|npmPackageConfigName: "myconfig"%>
- * <%setting|profileParameterName: "myParam", defaultValue: "none"%>
+ * <%setting|testRunnerParameterName: "myParam", defaultValue: "none"%>
  * ```
  */
 
@@ -43,16 +43,17 @@ function doSettingToken(context: Detokeniser.VerbContext): string | undefined {
   // Validate it actually parses as JSON before attempting to use it — gives a much clearer,
   // setting-specific error than whatever JsonUtils.parse itself would throw.
   if (!JsonUtils.isJson(bodyJSON, true)) {
-    const errText = `Token 'Setting'.\nExpected: parameters in name: value format (IE. ${tokenStart}setting${delimiter}processEnvName: "MY_SETTING"${tokenEnd})\nToken was: ${tokenStart}${rawVerb}${delimiter}${tokenBody}${tokenEnd}\n\nValid Setting parameters include;\n  processEnvName - Name of process env variable\n  npmPackageConfigName - Name of NPM config var\n  profileParameterName - JSONPath into the current context's parameters object\n  defaultValue - default value if cannot be found`;
+    const errText = `Token 'Setting'.\nExpected: parameters in name: value format (IE. ${tokenStart}setting${delimiter}processEnvName: "MY_SETTING"${tokenEnd})\nToken was: ${tokenStart}${rawVerb}${delimiter}${tokenBody}${tokenEnd}\n\nValid Setting parameters include;\n  processEnvName - Name of process env variable\n  npmPackageConfigName - Name of NPM config var\n  testRunnerParameterName - JSONPath into the current test runner's parameters object\n  defaultValue - default value if cannot be found`;
     Log.logErrorAndThrow(errText);
   }
-  // Resolve the setting — process env, then npm config, then context parameters (if any
-  // were supplied via options.contextParameters), then the parsed object's own defaultValue.
+  // Resolve the setting — process env, then npm config, then test runner parameters (if
+  // any were supplied via options.testRunnerParameters), then the parsed object's own
+  // defaultValue.
   const { value } = Utils.getSetting(
     LogLevels.TestInformation,
     "From Detokeniser",
     JsonUtils.parse(bodyJSON, true),
-    options.contextParameters ? { parameters: options.contextParameters } : undefined
+    options.testRunnerParameters ? { parameters: options.testRunnerParameters } : undefined
   );
   if (Utils.isNullOrUndefined(value)) {
     // Nothing resolved (and no default was given) — pass the missing value straight

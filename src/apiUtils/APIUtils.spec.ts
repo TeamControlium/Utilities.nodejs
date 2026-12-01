@@ -930,6 +930,42 @@ describe("APIUtils.resolveRequestHTTPBody", () => {
         APIUtils.resolveRequestHTTPBody("xml", "<a/>", [{ path: "/a/c", value: XmlUtils.parse('<c wibble="wobble">more bye</c>') }])
       ).resolves.toBe('<a><c wibble="wobble">more bye</c></a>');
     });
+
+    describe("literalBody undefined — start from nothing", () => {
+
+      it("creates the root element from the first modification's own path", async () => {
+        await expect(
+          APIUtils.resolveRequestHTTPBody("xml", undefined, [{ path: "/a", value: "updated" }])
+        ).resolves.toBe("<a>updated</a>");
+      });
+
+      it("cascades below the created root the same way as any other missing-step create", async () => {
+        await expect(
+          APIUtils.resolveRequestHTTPBody("xml", undefined, [{ path: "/a/b/c", value: "deep" }])
+        ).resolves.toBe("<a><b><c>deep</c></b></a>");
+      });
+
+      it("an already-parsed XML fragment (xml: cast) splices in as the root", async () => {
+        await expect(
+          APIUtils.resolveRequestHTTPBody("xml", undefined, [{ path: "/a", value: XmlUtils.parse('<a foo="bar">hi</a>') }])
+        ).resolves.toBe('<a foo="bar">hi</a>');
+      });
+
+      it("throws when no modifications ever create a root — nothing to serialise", async () => {
+        await expect(APIUtils.resolveRequestHTTPBody("xml", undefined, []))
+          .rejects.toThrow(/no literalBody and no \[modifications\] that create a root/);
+      });
+
+      it("throws when modifications is entirely omitted — same 'nothing to serialise' case", async () => {
+        await expect(APIUtils.resolveRequestHTTPBody("xml", undefined))
+          .rejects.toThrow(/no literalBody and no \[modifications\] that create a root/);
+      });
+    });
+  });
+
+  it("literalBody undefined is rejected for kind: 'json' — only 'xml' has no empty-but-valid literal to fall back on", async () => {
+    await expect(APIUtils.resolveRequestHTTPBody("json", undefined, []))
+      .rejects.toThrow(/\[literalBody\]/);
   });
 });
 
@@ -961,6 +997,17 @@ describe("APIUtils.resolveLiteralRequestBody", () => {
     const result = await APIUtils.resolveLiteralRequestBody("xml", "<a>1</a>");
     expect(result.body).toContain("<a>1</a>");
     expect(result.contentType).toBe(APIUtils.APPLICATION_XML);
+  });
+
+  it("xml body kind with literalBody undefined builds the root from modifications and still reports APPLICATION_XML", async () => {
+    const result = await APIUtils.resolveLiteralRequestBody("xml", undefined, [{ path: "/a", value: "updated" }]);
+    expect(result.body).toBe("<a>updated</a>");
+    expect(result.contentType).toBe(APIUtils.APPLICATION_XML);
+  });
+
+  it("literalBody undefined skips detokenise entirely, even when detokenise: true — there is no text to detokenise", async () => {
+    const result = await APIUtils.resolveLiteralRequestBody("xml", undefined, [{ path: "/a", value: "updated" }], true);
+    expect(result.body).toBe("<a>updated</a>");
   });
 
   it("yaml body kind applies modifications and reports APPLICATION_YAML", async () => {

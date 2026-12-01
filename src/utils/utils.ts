@@ -89,20 +89,21 @@ export interface SettingResult<T> {
 }
 
 /**
- * Context {@link Utils.getSetting} resolves a `profileParameterName` JSONPath against.
- * `parameters` is the actual object to query (e.g. a Cucumber World); `sourceName` is a
- * cosmetic label for what `parameters` *is*, shown in the returned `source` description
- * in place of the generic default `"Profile"` — it has no effect on resolution itself.
+ * Object {@link Utils.getSetting} resolves a `testRunnerParameterName` JSONPath against —
+ * a Cucumber World's `parameters`, or any future test runner's equivalent. `sourceName`
+ * labels what `parameters` *is*, shown in the returned `source` string in place of the
+ * generic default `"Test Runner Parameters"` — cosmetic only, it has no effect on
+ * resolution itself.
  */
-export interface SettingsContext {
+export interface TestRunnerParameters {
     sourceName?: string;
     /**
-     * The actual object to query with `profileParameterName` — e.g. a Cucumber World
-     * instance. Deliberately typed `object`, not `Record<string, unknown>` — a real class
-     * instance (any class, not just a World) doesn't satisfy an index-signature type like
-     * `Record<string, unknown>` even though every property on it is individually compatible
-     * with `unknown`; TypeScript requires the source to have its own index signature, which
-     * ordinary classes don't. `object` matches what {@link JsonUtils.getPropertiesMatchingPath}/
+     * The object to query with `testRunnerParameterName` — e.g. a Cucumber World instance.
+     * Typed `object`, not `Record<string, unknown>`: a real class instance (any class, not
+     * just a World) doesn't satisfy an index-signature type like `Record<string, unknown>`
+     * even though every property on it is individually compatible with `unknown` —
+     * TypeScript requires the source to have its own index signature, which ordinary
+     * classes don't. `object` matches what {@link JsonUtils.getPropertiesMatchingPath}/
      * {@link JsonUtils.getMatchingJSONPropertyCount} already accept underneath this.
      */
     parameters: object;
@@ -796,7 +797,7 @@ export class Utils {
      * Resolves a setting value from, in priority order:
      * 1. A process environment variable
      * 2. An npm package config variable
-     * 3. A named property within `contextParameters.parameters`
+     * 3. A named property within `testRunnerParameters.parameters`
      * 4. A supplied default value
      *
      * Returns both the value *and* a human-readable description of where it came from —
@@ -808,7 +809,7 @@ export class Utils {
      * @param sources - Named sources to check:
      *   - `processEnvName` — Environment variable name.
      *   - `npmPackageConfigName` — npm package config key.
-     *   - `profileParameterName` — JSONPath into `contextParameters.parameters`.
+     *   - `testRunnerParameterName` — JSONPath into `testRunnerParameters.parameters`.
      *   - `defaultValue` — Fallback if no other source resolves.
      *   - `notFoundIsExpected` — When `true`, resolving to `undefined` with no
      *     `defaultValue` is logged calmly (same `logLevel` as every other outcome) instead
@@ -818,22 +819,22 @@ export class Utils {
      *     and "nothing configured here" is an entirely ordinary, expected outcome, not a
      *     problem — see `@controlium/framework`'s `API_AUTWrapper.loadSettings` for
      *     exactly this case.
-     * @param contextParameters - Optional context used to resolve `profileParameterName`:
-     *   - `parameters` — The actual object to query with `profileParameterName`.
+     * @param testRunnerParameters - Optional object used to resolve `testRunnerParameterName`:
+     *   - `parameters` — The object to query with `testRunnerParameterName`.
      *   - `sourceName` — Label identifying what `parameters` *is* (e.g. `"World"` for a
-     *     Cucumber World object), used in the returned `source` description in place of the
-     *     generic default `"Profile"`. Purely cosmetic — doesn't affect resolution.
+     *     Cucumber World object), used in the returned `source` string in place of the
+     *     generic default `"Test Runner Parameters"`. Cosmetic only — doesn't affect resolution.
      * @returns `{ value, source }` — `value` is the resolved setting (or `undefined` if no
      *   source resolved); `source` always describes where it came from, even when `value`
      *   is `undefined` (`"Not found"`) or came from `defaultValue` (`"Default value"`).
-     * @throws {Error} If `profileParameterName` is given but `contextParameters` is null.
+     * @throws {Error} If `testRunnerParameterName` is given but `testRunnerParameters` is null.
      *
      * @example
      * Utils.getSetting(LogLevels.TestInformation, "apiUrl", { processEnvName: "API_URL" });
      * // => { value: "http://...", source: "Env var 'API_URL'" }
      *
      * Utils.getSetting(LogLevels.TestInformation, "apiUrl",
-     *   { profileParameterName: "$.eaTest.apiUrl" },
+     *   { testRunnerParameterName: "$.eaTest.apiUrl" },
      *   { sourceName: "World", parameters: world }
      * );
      * // => { value: "http://...", source: "World 'eaTest.apiUrl'" }
@@ -844,11 +845,11 @@ export class Utils {
         sources: {
             processEnvName?: string | undefined;
             npmPackageConfigName?: string | undefined;
-            profileParameterName?: string | undefined;
+            testRunnerParameterName?: string | undefined;
             defaultValue?: TValue | undefined;
             notFoundIsExpected?: boolean;
         },
-        contextParameters?: SettingsContext,
+        testRunnerParameters?: TestRunnerParameters,
     ): SettingResult<TValue> {
         // Validate all three inputs up front — a bad logLevel/settingName/sources shape would
         // otherwise surface as a confusing failure deep inside the resolution logic below.
@@ -877,30 +878,31 @@ export class Utils {
             return { value: returnValue as TValue, source: `npm package config '${sources.npmPackageConfigName}'` };
         }
 
-        // Neither env var nor npm config resolved anything — fall through to the profile-
+        // Neither env var nor npm config resolved anything — fall through to the test-runner-
         // parameter tier. Pull out the object to query and the cosmetic label used to describe
         // it in the eventual `source` string.
-        const parameters = contextParameters?.parameters;
-        const sourceLabel = contextParameters?.sourceName ?? "Profile";
+        const parameters = testRunnerParameters?.parameters;
+        const sourceLabel = testRunnerParameters?.sourceName ?? "Test Runner Parameters";
 
-        // How many properties does the profile path match? Only meaningful if both a path
-        // and a context object were actually given.
-        const matchCount = (!Utils.isUndefined(sources.profileParameterName) && parameters)
-            ? JsonUtils.getMatchingJSONPropertyCount(parameters, sources.profileParameterName)
+        // How many properties does the testRunnerParameterName path match? Only meaningful if
+        // both a path and a parameters object were actually given.
+        const matchCount = (!Utils.isUndefined(sources.testRunnerParameterName) && parameters)
+            ? JsonUtils.getMatchingJSONPropertyCount(parameters, sources.testRunnerParameterName)
             : undefined;
 
-        // If no profile parameter name given, or it doesn't match exactly one property, fall back to
-        // default. "Matched nothing" and "matched more than one" are different problems — an ambiguous
-        // path usually means the path itself is wrong, not that the setting is simply unconfigured —
-        // so ambiguity gets its own distinct log message, even though both still fall back to the
-        // same default/undefined result (the caller can't act differently either way, but a reader
-        // debugging why a setting came back as the default needs to know which case it was).
-        if (Utils.isUndefined(sources.profileParameterName) || matchCount !== 1) {
-            // No usable profile match (either no path was given, nothing matched, or more than
-            // one property matched) — fall through to defaultValue/undefined. Warn specifically
-            // on the ambiguous (>1 match) case, since that usually means the path is wrong.
+        // If no testRunnerParameterName was given, or it doesn't match exactly one property,
+        // fall back to default. "Matched nothing" and "matched more than one" are different
+        // problems — an ambiguous path usually means the path itself is wrong, not that the
+        // setting is simply unconfigured — so ambiguity gets its own distinct log message,
+        // even though both still fall back to the same default/undefined result (the caller
+        // can't act differently either way, but a reader debugging why a setting came back as
+        // the default needs to know which case it was).
+        if (Utils.isUndefined(sources.testRunnerParameterName) || matchCount !== 1) {
+            // No usable match (either no path was given, nothing matched, or more than one
+            // property matched) — fall through to defaultValue/undefined. Warn specifically on
+            // the ambiguous (>1 match) case, since that usually means the path is wrong.
             if (typeof matchCount === "number" && matchCount > 1) {
-                Log.writeLine(LogLevels.Warning, `Profile parameter [${sources.profileParameterName}] for setting [${settingName}] is ambiguous — matched ${matchCount} properties, expected exactly 1. Treating as not found.`);
+                Log.writeLine(LogLevels.Warning, `Test runner parameter [${sources.testRunnerParameterName}] for setting [${settingName}] is ambiguous — matched ${matchCount} properties, expected exactly 1. Treating as not found.`);
             }
             returnValue = sources.defaultValue;
             if (Utils.isUndefined(returnValue)) {
@@ -920,17 +922,17 @@ export class Utils {
             }
         }
 
-        // Profile parameter name given AND exactly one match exists — use it. parameters must
+        // testRunnerParameterName given AND exactly one match exists — use it. parameters must
         // be present here (matchCount above was only computed when it was), but double-check
         // explicitly rather than trusting that invariant silently.
         if (Utils.isNullOrUndefined(parameters)) {
-            Log.logErrorAndThrow(`Settings: Caller defined Profile parameter [${sources.profileParameterName}] but contextParameters is null!`);
+            Log.logErrorAndThrow(`Settings: Caller defined test runner parameter [${sources.testRunnerParameterName}] but testRunnerParameters is null!`);
         }
         // Re-resolve the single matching property and read its value out.
-        returnValue = JsonUtils.getPropertiesMatchingPath(parameters, sources.profileParameterName as string)[0].value as TValue;
+        returnValue = JsonUtils.getPropertiesMatchingPath(parameters, sources.testRunnerParameterName as string)[0].value as TValue;
         // Strip the JSONPath root ("$." or "$") for a human-readable path — "$.eaTest.apiUrl" -> "eaTest.apiUrl".
-        const humanReadablePath = (sources.profileParameterName as string).replace(/^\$\.?/, "");
-        Log.writeLine(logLevel, debugString + `profile property [${sources.profileParameterName}] value: <${returnValue as TValue}>`);
+        const humanReadablePath = (sources.testRunnerParameterName as string).replace(/^\$\.?/, "");
+        Log.writeLine(logLevel, debugString + `test runner parameter [${sources.testRunnerParameterName}] value: <${returnValue as TValue}>`);
         return { value: returnValue as TValue, source: `${sourceLabel} '${humanReadablePath}'` };
     }
 

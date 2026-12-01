@@ -1,4 +1,5 @@
-import { Log, LogLevels, StringUtils, Utils } from "../index.js";
+import { Log, LogLevels, Settings, StringUtils, Utils } from "../index.js";
+import type { SettingSources } from "../index.js";
 import { builtinDate, builtinDiff, builtinTimezone } from "./dateBuiltins.js";
 import { builtinBase64, builtinJWT } from "./encodingBuiltins.js";
 import { builtinMockRequests } from "./mockingBuiltins.js";
@@ -181,7 +182,6 @@ export class Detokeniser {
   private static _endTokenChar = "%>";
   private static _startTokenChar = "<%";
   private static EscapeChar = "`";
-  private static _delimiter = "|";
   private static _maxNestingDepth = 8;
 
   /**
@@ -191,6 +191,34 @@ export class Detokeniser {
    * a character nobody thought to deny.
    */
   private static readonly _allowedDelimiters = new Set([" ", "|", ";", ":", "~", "^", "!", "?", "&"]);
+
+  // The 'Detokeniser Delimiter' recipe Settings.get registers with — built once, as a plain
+  // object, so the SAME cast function reference is reused on every call (Settings.get's
+  // conflict check compares cast by reference; a fresh closure built inline on every
+  // Settings.get call would never match itself, and would conflict with itself on the
+  // second call). Deliberately NOT registered eagerly here (no top-level/static-block call
+  // into Settings.get) — this module is a dependency of utils' own index.ts, and ESM
+  // evaluates every dependency before index.ts's own top-level code (including its
+  // `LogLevels` export) runs, so a static block calling Settings.get here would read
+  // `LogLevels` before it exists. Registration happens lazily instead, the first time
+  // {@link Detokeniser.delimiter}'s getter actually runs — by then the whole module graph,
+  // index.ts included, has long since finished loading. cast re-validates against
+  // _allowedDelimiters, the same allow-list the setter below checks directly, so a bad
+  // value reaching Settings via an env var/testRunnerParameterName is rejected the same way
+  // a bad value reaching the setter directly already is.
+  private static readonly _delimiterSources: SettingSources<string> = {
+    defaultValue: "|",
+    cast: (raw, source) => {
+      const value = String(raw);
+      if (!Detokeniser._allowedDelimiters.has(value)) {
+        throw new Error(
+          `Detokeniser Delimiter: [${Utils.describeValue(value)}] (from ${source}) is not an allowed delimiter character — must be exactly one of: ` +
+          [...Detokeniser._allowedDelimiters].map((char) => (char === " " ? "<space>" : char)).join(", ")
+        );
+      }
+      return value;
+    },
+  };
 
   /**
    * The only values a caller may set {@link Detokeniser.tokenStartStop} to — each the full
@@ -254,14 +282,21 @@ export class Detokeniser {
 
   /**
    * The character that separates a verb (and optional qualifier) from its arguments, and
-   * separates one argument from the next. A getter/setter pair, not a plain field: a bad value
-   * here can't just be tolerated — it needs rejecting immediately, at the point it's set.
+   * separates one argument from the next. Resolved fresh from {@link Settings} on every read —
+   * never cached locally — so an env var, `testRunnerParameterName`, or {@link Settings.testOverride}
+   * change takes effect immediately on the next read, with no setter call required to pick it up.
+   * The setter still validates immediately, at the point it's set — a bad value can't just be
+   * tolerated — then forces the result via {@link Settings.testOverride}, same as any other
+   * forced-value override.
    * @throws {Error} If set to anything other than a single character from the allow-list.
    * @default "|"
    * @see {@link Detokeniser.reset}
    */
   public static get delimiter(): string {
-    return this._delimiter;
+    // Full form, not name-only — registers 'Detokeniser Delimiter' with Settings on the
+    // very first call (lazy; see _delimiterSources' own comment for why not eagerly at
+    // module load), a no-op on every call after (same _delimiterSources object every time).
+    return Settings.get<string>(LogLevels.FrameworkDebug, "Detokeniser Delimiter", Detokeniser._delimiterSources, "perSuite").value as string;
   }
 
   public static set delimiter(value: string) {
@@ -272,7 +307,7 @@ export class Detokeniser {
         [...this._allowedDelimiters].map((char) => (char === " " ? "<space>" : char)).join(", ")
       );
     }
-    this._delimiter = value;
+    Settings.testOverride("Detokeniser Delimiter", value);
   }
 
   /**
@@ -343,15 +378,21 @@ export class Detokeniser {
 
   /**
    * Resets the Detokeniser to factory defaults: {@link Detokeniser.enabled} restored to `true`,
-   * {@link Detokeniser.delimiter} restored to `"|"`, {@link Detokeniser.tokenStartStop} restored
-   * to `"<%%>"`, {@link Detokeniser.maxNestingDepth} restored to `8`, escape char restored to
-   * `` ` ``, and all user-registered callbacks cleared.
+   * {@link Detokeniser.delimiter}'s override cleared (falling back to its real resolution
+   * chain — `"|"`, absent any env var/`testRunnerParameterName` override), {@link
+   * Detokeniser.tokenStartStop} restored to `"<%%>"`, {@link Detokeniser.maxNestingDepth}
+   * restored to `8`, escape char restored to `` ` ``, and all user-registered callbacks
+   * cleared.
    * @example
    * afterEach(() => Detokeniser.reset());
    */
   public static reset() {
     this.enabled = true;
-    this.delimiter = "|";
+    // NOT `this.delimiter = "|"` — that would call the setter, which forces a permanent
+    // override via Settings.testOverride, blocking any env var/testRunnerParameterName source
+    // from ever taking effect again. Clearing the override instead falls through to the real
+    // resolution chain, which lands back on "|" today only because nothing else is configured.
+    Settings.clearTestOverride("Detokeniser Delimiter");
     this.tokenStartStop = "<%%>";
     this.maxNestingDepth = 8;
     this.EscapeChar = "`";
@@ -652,6 +693,10 @@ export class Detokeniser {
    * boundaries are, so a handler never has to deal with residual escape characters of its own.
    */
   private static parseVerbSection(token: string, markerTable: string[]): { verb: string; rawVerb: string; qualifier: string | undefined; args: string } {
+    // Read once, up front — this.delimiter resolves fresh via Settings on every access, so
+    // reading it inside the character loop below would re-resolve (and re-log) once per
+    // character rather than once per token.
+    const delimiter = this.delimiter;
     let qualifierOpenIndex = -1;
     let delimiterIndex = -1;
     for (let i = 0; i < token.length; i++) {
@@ -659,7 +704,7 @@ export class Detokeniser {
         qualifierOpenIndex = i;
         break;
       }
-      if (token[i] === this._delimiter) {
+      if (token[i] === delimiter) {
         delimiterIndex = i;
         break;
       }
@@ -702,9 +747,9 @@ export class Detokeniser {
     const rawVerb = token.substring(0, i);
     let args = "";
     if (i < token.length) {
-      if (token[i] !== this._delimiter) {
+      if (token[i] !== delimiter) {
         throw new MalformedTokenSyntaxError(
-          `Malformed token [${this.resolveMarkersInText(markerTable, token)}] — expected [${this._delimiter}] or end of string immediately after the verb qualifier, got [${token[i]}].`
+          `Malformed token [${this.resolveMarkersInText(markerTable, token)}] — expected [${delimiter}] or end of string immediately after the verb qualifier, got [${token[i]}].`
         );
       }
       args = token.substring(i + 1);
@@ -932,10 +977,10 @@ export interface Detokeniser_Callback {
  */
 export interface Detokeniser_DoOptions {
   /**
-   * Key/value pairs made available to `<%setting|profileParameterName: "key"%>` tokens.
+   * Key/value pairs made available to `<%setting|testRunnerParameterName: "key"%>` tokens.
    * @example { username: 'alice', environment: 'staging' }
    */
-  contextParameters?: Record<string, unknown>;
+  testRunnerParameters?: Record<string, unknown>;
 
   /**
    * Whether escaped token-boundary sequences (`` `<% ``, `` `%> ``) are de-escaped once every

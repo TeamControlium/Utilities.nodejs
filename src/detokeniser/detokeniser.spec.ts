@@ -1,6 +1,6 @@
 import { addDays, addMonths, addYears, format } from "date-fns";
 
-import { Log, LogLevels, StringUtils } from "../index.js";
+import { Log, LogLevels, Settings, StringUtils } from "../index.js";
 import { Detokeniser } from "./detokeniser.js";
 
 describe("Detokeniser", () => {
@@ -96,6 +96,19 @@ describe("Detokeniser", () => {
 
     it("reset() restores delimiter to '|'", () => {
       Detokeniser.delimiter = ";";
+      Detokeniser.reset();
+      expect(Detokeniser.delimiter).toBe("|");
+    });
+
+    it("resolves fresh from Settings on every read — a value forced directly via Settings.testOverride (bypassing the setter entirely) is picked up immediately", () => {
+      Settings.testOverride("Detokeniser Delimiter", "~");
+      expect(Detokeniser.delimiter).toBe("~");
+      Settings.clearTestOverride("Detokeniser Delimiter");
+      expect(Detokeniser.delimiter).toBe("|");
+    });
+
+    it("reset() clears the override through Settings.clearTestOverride, not a raw field write — a value forced directly via Settings.testOverride is cleared by it too", () => {
+      Settings.testOverride("Detokeniser Delimiter", "^");
       Detokeniser.reset();
       expect(Detokeniser.delimiter).toBe("|");
     });
@@ -1119,9 +1132,9 @@ describe("Detokeniser", () => {
       }
     });
 
-    it("reads from contextParameters", async () => {
-      const result = await Detokeniser.doAsync('[[setting|profileParameterName: "myParam"]]', {
-        contextParameters: { myParam: "contextValue" },
+    it("reads from testRunnerParameters", async () => {
+      const result = await Detokeniser.doAsync('[[setting|testRunnerParameterName: "myParam"]]', {
+        testRunnerParameters: { myParam: "contextValue" },
       });
       expect(result).toBe("contextValue");
     });
@@ -1236,13 +1249,13 @@ describe("Detokeniser", () => {
       expect(result).toBe(format(new Date(), "yyyy"));
     });
 
-    it("a callback receives the same DoOptions the caller passed to doAsync, including contextParameters", async () => {
+    it("a callback receives the same DoOptions the caller passed to doAsync, including testRunnerParameters", async () => {
       let captured: Record<string, unknown> | undefined;
       Detokeniser.addCallback("anything", ({ options }) => {
-        captured = options.contextParameters;
+        captured = options.testRunnerParameters;
         return "ok";
       });
-      await Detokeniser.doAsync("[[anything]]", { contextParameters: { foo: "bar" } });
+      await Detokeniser.doAsync("[[anything]]", { testRunnerParameters: { foo: "bar" } });
       expect(captured).toEqual({ foo: "bar" });
     });
 
@@ -1866,8 +1879,8 @@ describe("Detokeniser", () => {
     });
 
     it("setting", async () => {
-      const result = await Detokeniser.doAsync(`${open}setting|profileParameterName: "myParam"${close}`, {
-        contextParameters: { myParam: "contextValue" },
+      const result = await Detokeniser.doAsync(`${open}setting|testRunnerParameterName: "myParam"${close}`, {
+        testRunnerParameters: { myParam: "contextValue" },
       });
       expect(result).toBe("contextValue");
     });
@@ -2317,9 +2330,9 @@ describe("Detokeniser", () => {
         }
       });
 
-      it("reads from contextParameters", async () => {
-        const result = await Detokeniser.doAsync(`${open}setting|profileParameterName: "myParam"${close}`, {
-          contextParameters: { myParam: "contextValue" },
+      it("reads from testRunnerParameters", async () => {
+        const result = await Detokeniser.doAsync(`${open}setting|testRunnerParameterName: "myParam"${close}`, {
+          testRunnerParameters: { myParam: "contextValue" },
         });
         expect(result).toBe("contextValue");
       });
@@ -2418,13 +2431,13 @@ describe("Detokeniser", () => {
         expect(result).toBe(format(new Date(), "yyyy"));
       });
 
-      it("a callback receives the same DoOptions the caller passed to doAsync, including contextParameters", async () => {
+      it("a callback receives the same DoOptions the caller passed to doAsync, including testRunnerParameters", async () => {
         let captured: Record<string, unknown> | undefined;
         Detokeniser.addCallback("anything", ({ options }) => {
-          captured = options.contextParameters;
+          captured = options.testRunnerParameters;
           return "ok";
         });
-        await Detokeniser.doAsync(`${open}anything${close}`, { contextParameters: { foo: "bar" } });
+        await Detokeniser.doAsync(`${open}anything${close}`, { testRunnerParameters: { foo: "bar" } });
         expect(captured).toEqual({ foo: "bar" });
       });
 

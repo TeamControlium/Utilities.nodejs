@@ -47,11 +47,12 @@ export type { XmlDocument } from "./xmlUtils/xmlUtils.js";
 export { YamlUtils } from "./yamlUtils/yamlUtils.js";
 export { StringUtils } from "./stringUtils/stringUtils.js";
 export { Utils, ExistingFileWriteActions } from "./utils/utils.js";
-export type { AssertTypeMap, AssertShapeMap, ActionAndParams, SettingResult, SettingsContext } from "./utils/utils.js";
+export type { AssertTypeMap, AssertShapeMap, ActionAndParams, SettingResult, TestRunnerParameters } from "./utils/utils.js";
 
 export { Mock } from "./mock/mock.js";
 
-export { Settings } from "./settings/settings.js";
+export { Settings, SettingsConflictError } from "./settings/settings.js";
+export type { SettingSources, SettingsScope } from "./settings/settings.js";
 
 export { Detokeniser } from "./detokeniser/detokeniser.js";
 

@@ -247,6 +247,39 @@ describe("XmlUtils.updateXMLDocument", () => {
     });
   });
 
+  describe("currentDocument undefined — start from a genuinely empty document", () => {
+
+    it("creates the root element from the path's own first step", () => {
+      const result = XmlUtils.updateXMLDocument(undefined, "/a", "updated");
+      expect(XmlUtils.serialize(result)).toBe("<a>updated</a>");
+    });
+
+    it("cascades below the created root the same way as any other missing-step create", () => {
+      const result = XmlUtils.updateXMLDocument(undefined, "/a/b/c", "deep");
+      expect(XmlUtils.serialize(result)).toBe("<a><b><c>deep</c></b></a>");
+    });
+
+    it("splices a whole XML fragment in as the root (xml: cast against nothing)", () => {
+      const result = XmlUtils.updateXMLDocument(undefined, "/a", XmlUtils.parse('<a foo="bar">hi</a>'));
+      expect(XmlUtils.serialize(result)).toBe('<a foo="bar">hi</a>');
+    });
+
+    it("still throws for a step with no sensible root-creation recipe (an attribute)", () => {
+      expect(() => XmlUtils.updateXMLDocument(undefined, "/@foo", "x"))
+        .toThrow(/its intended parent is not an element/);
+    });
+
+    it("still throws for a step with no sensible root-creation recipe (a sibling axis)", () => {
+      expect(() => XmlUtils.updateXMLDocument(undefined, "/preceding-sibling::a", "x"))
+        .toThrow(/its anchor node has no parent/);
+    });
+
+    it("_undefined against a genuinely empty document is a no-op, not an error", () => {
+      const result = XmlUtils.updateXMLDocument(undefined, "/a", XmlUtils.SENTINEL_UNDEFINED);
+      expect(result.documentElement).toBeNull();
+    });
+  });
+
   describe("zero matches — create: attributes", () => {
 
     it("adds a new attribute onto an element that already exists", () => {
