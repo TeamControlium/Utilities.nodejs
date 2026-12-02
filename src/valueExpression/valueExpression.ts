@@ -43,8 +43,8 @@ export function isCastVerb(verb: string): verb is CastVerb {
  *   on the *loaded file content*, after reading, when there is. Either way, always before
  *   any cast. **The `file:` path/filename itself is always detokenised, regardless of
  *   whether `detokenise` is present** — a deliberate behaviour change from this method's own
- *   earlier version, matching the convention this package's cucumber stepdefs already apply
- *   to a file path by hand.
+ *   earlier version: file paths are always detokenised now, matching how driver-side code
+ *   already handled this by hand before this method existed.
  * - **Cast**: what type to interpret that raw text as. Default is string (no interpretation
  *   at all). `number:`/`boolean:`/`json:`/`xml:` instead parse it as that type. `json:`
  *   itself defaults to strict JSON, but accepts JSON5 instead (unquoted keys, single-quoted
@@ -379,8 +379,8 @@ export class ValueExpression {
     if (recogniseSentinels && (castVerb === undefined || castVerb === "json")) {
       // Bare: exact match on the untouched rawText, same strictness this grammar already
       // uses for a bare value (see parse's own "Quote-stripping" doc comment). json:: the
-      // same two sentinel strings, but trimmed — confirmed with Mat as deliberately
-      // looser than the bare case, since a tester composing 'json:   _undefined   ' in a
+      // same two sentinel strings, but trimmed — deliberately looser than the bare case,
+      // since a tester composing 'json:   _undefined   ' in a
       // DataTable cell needs incidental whitespace to still match. Checked before any
       // JSON parsing is attempted: neither sentinel is valid JSON syntax on its own, so
       // without this check 'json:_undefined' would just throw instead of behaving like

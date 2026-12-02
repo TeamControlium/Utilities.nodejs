@@ -205,9 +205,9 @@ describe("Settings", () => {
     });
   });
 
-  // Logger can never import Settings back (CLAUDE.md's isolation rule — doing so would
-  // risk a logging-resolution cycle), so it can't pull its own configuration the way
-  // Detokeniser.delimiter's getter pulls its. These five names are the one deliberate
+  // Logger can never import Settings back — doing so would risk a logging-resolution
+  // cycle — so it can't pull its own configuration the way Detokeniser.delimiter's
+  // getter pulls its. These five names are the one deliberate
   // exception: Settings pushes straight into the matching Logger property itself whenever
   // one of them resolves. No registration is required for this push to fire — it's keyed
   // purely by name, independent of whether anything has registered a recipe for it yet.

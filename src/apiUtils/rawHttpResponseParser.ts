@@ -20,10 +20,9 @@ export interface ParsedRawResponse {
  * line, headers, and body — into structured form. The counterpart, on the response side,
  * to the request-building this package already does by hand elsewhere.
  *
- * Built specifically for a test framework's own requirement (see
- * `~/repos/controlium/PRINCIPLES.md`'s "this is a test framework, not a standard
- * application" principle): an AUT under test may be catastrophically broken, so this
- * class **never throws**, regardless of input. Every method degrades gracefully —
+ * Built specifically for test-automation infrastructure's own requirement, not a standard
+ * application's: an AUT under test may be catastrophically broken, so this class **never
+ * throws**, regardless of input. Every method degrades gracefully —
  * `parse()`'s own doc comment below spells out exactly what each malformed shape
  * produces, so "what does a half-broken response look like" is a documented contract, not
  * an accident of whatever the code happens to do.

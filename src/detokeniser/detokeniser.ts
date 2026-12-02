@@ -325,7 +325,7 @@ export class Detokeniser {
    * call throws — has an escape hatch: switch to a boundary their data doesn't collide with,
    * rather than losing the fail-loud-on-unrecognised-verb guarantee entirely. Settable the
    * same way `delimiter`/`maxNestingDepth` are — a default at suite setup, or changed for the
-   * scope of a single test (e.g. via a Cucumber step def in `@controlium/cucumber`, not this
+   * scope of a single test (e.g. via a test-runner driver's own step definition, not this
    * package) and reset after, same per-test-reset expectation {@link Detokeniser.reset}
    * already gives `delimiter`.
    *

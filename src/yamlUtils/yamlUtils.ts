@@ -8,9 +8,9 @@ import { Log, Utils } from "../index.js";
  * Deliberately minimal for now: just the `JSON.parse`/`JSON.stringify` equivalent pair,
  * nothing from the underlying `yaml` package's own `Document`/comment-preserving mutation
  * API (`parseDocument`, `visit`, etc.). Nothing calls into that yet — table-driven
- * path modifications against a YAML base aren't wired up anywhere in the ecosystem yet
- * (`cucumber`'s own file-sourced YAML body step is still an unimplemented stub); when
- * that gets built, *that* is the point to reach for `Document` instead of extending this,
+ * path modifications against a YAML base aren't wired up anywhere in the ecosystem yet —
+ * no test-runner driver has a working file-sourced YAML body step yet; when that gets
+ * built, *that* is the point to reach for `Document` instead of extending this,
  * since a naive parse → mutate plain object → re-stringify round trip silently destroys any
  * comments/blank-lines/formatting a test author put in a YAML fixture file, which
  * `Document`-based mutation preserves.

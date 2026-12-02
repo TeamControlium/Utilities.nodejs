@@ -289,7 +289,7 @@ describe("Detokeniser", () => {
   // generic shapes below (plain Unix, Windows drive-letter and UNC, spaces, unicode, dot-heavy
   // names, degenerate/edge forms, URLs, percent-encoding) contain none of any boundary's own
   // characters at all, so they're asserted unchanged universally. The remaining cases —
-  // Mat's own two real adversarial paths, a path containing every legacy pair's characters,
+  // two real adversarial paths found in practice, a path containing every legacy pair's characters,
   // and a path genuinely containing the live boundary sequence — behave *differently* by
   // design depending which boundary is active (that's the whole point of the setting), so
   // each gets its own explicit per-boundary branch rather than a blanket assertion.
@@ -338,7 +338,7 @@ describe("Detokeniser", () => {
       }
     });
 
-    it("the first real adversarial path Mat reported — throws only under [[]] (its own unmatched ]]), passes through under every other boundary", async () => {
+    it("first real adversarial path found in practice — throws only under [[]] (its own unmatched ]]), passes through under every other boundary", async () => {
       const path = "/hell/[[hwho/amd/[[hhe]]/b[[]]s./stuff/[[.txt";
       if (open === "[[") {
         await expect(Detokeniser.doAsync(path)).rejects.toThrow(/Unsupported token/);
@@ -347,7 +347,7 @@ describe("Detokeniser", () => {
       }
     });
 
-    it("the second, worse real adversarial path Mat reported — previously corrupted silently under every old boundary (the '/' escape char ate real path separators); now throws cleanly under [[]]/<<>> (its own real bracket pairs) and passes through under <%%>/{{}}", async () => {
+    it("second, worse real adversarial path found in practice — previously corrupted silently under every old boundary (the '/' escape char ate real path separators); now throws cleanly under [[]]/<<>> (its own real bracket pairs) and passes through under <%%>/{{}}", async () => {
       const path = "/this/[[/is/]]also/<<valid/<</>>/path/see.txt";
       if (open === "[[" || open === "<<") {
         await expect(Detokeniser.doAsync(path)).rejects.toThrow(/Unsupported token/);

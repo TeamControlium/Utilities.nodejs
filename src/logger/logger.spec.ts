@@ -958,7 +958,7 @@ describe("Logger", () => {
       };
       Logger.attach(
         Logger.Levels.Error,
-        "A very long text that will have to be truncated so that it doesnt overrun",
+        "A very long text that will have to be truncated so that it doesn't overrun",
         "base64:image/png"
       );
       const combined = logOutput.join("\n");

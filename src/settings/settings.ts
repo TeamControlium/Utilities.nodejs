@@ -62,10 +62,9 @@ interface SettingRegistration {
 }
 
 /**
- * `Logger` can never import `Settings` (CLAUDE.md's isolation rule — importing it back
- * would let a log call trigger a setting resolution that itself logs, risking a cycle), so
- * it can't pull a fresh value from `Settings` the way `Detokeniser.delimiter`'s getter
- * does. These five settings are `Logger`'s own configuration, so `Settings` pushes into
+ * `Logger` can never import `Settings` — importing it back would let a log call trigger a
+ * setting resolution that itself logs, risking a cycle — so it can't pull a fresh value
+ * from `Settings` the way `Detokeniser.delimiter`'s getter does. These five settings are `Logger`'s own configuration, so `Settings` pushes into
  * `Logger` itself instead, every time one of these names resolves — full-form, name-only,
  * or an active override — so a driver's `beforeTest()` push, a `testOverride`-based
  * Gherkin step, and a reset all just work without each one separately remembering to touch

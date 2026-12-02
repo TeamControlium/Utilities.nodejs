@@ -910,7 +910,7 @@ export class Validate {
    *
    * @param expected - The expected value — a real `boolean`, or text resolved via {@link
    *   Utils.isTrue} (`"true"`/`"y"`/`"1"`/`"yes"`/`"positive"`, case-insensitive, all
-   *   resolve to `true`; anything else resolves to `false` — so a Cucumber DataTable/
+   *   resolve to `true`; anything else resolves to `false` — so a driver's own tabular/
    *   feature-file cell, which can only ever hold a string, can express one without the
    *   caller parsing it first).
    * @param actual - The actual value. Must be a real `boolean` — never a string/number
@@ -941,7 +941,7 @@ export class Validate {
 
     Utils.assertType(actual, "boolean", "Validate.boolean", "actual");
 
-    // Resolve expected (a real boolean, or Cucumber-table-friendly text) and the
+    // Resolve expected (a real boolean, or table-friendly text) and the
     // noassert/silent/not control flags — boolean has no comparison-mode flag of its own to
     // resolve, since equality is the only comparison a boolean can ever have.
     const expectedBoolean = Utils.isTrue(expected);

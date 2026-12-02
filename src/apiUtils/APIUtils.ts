@@ -117,11 +117,10 @@ export class APIUtils {
 
   /**
    * Sends an HTTP request using nothing but `net`/`tls` sockets this method owns itself —
-   * no `fetch`, no undici dispatcher for anything beyond proxy `CONNECT` tunnelling. See
-   * `~/repos/controlium/PRINCIPLES.md`'s "this is a test framework, not a standard
-   * application" principle for why: a higher-level HTTP client validates/normalises
-   * things a *test* may deliberately want to violate (a `Content-Length` that doesn't
-   * match the real body, duplicate same-named headers that `fetch`'s `Headers` class
+   * no `fetch`, no undici dispatcher for anything beyond proxy `CONNECT` tunnelling. This is
+   * test-automation infrastructure, not a standard application: a higher-level HTTP client
+   * validates/normalises things a *test* may deliberately want to violate (a `Content-Length`
+   * that doesn't match the real body, duplicate same-named headers that `fetch`'s `Headers` class
    * would silently comma-join per the Fetch Standard's own contract, etc.) — this method
    * sends exactly the bytes it's told to, for every request, happy-path included, not
    * just deliberate-misbehaviour tests.
@@ -1112,8 +1111,7 @@ export class APIUtils {
    *   (`{"a":<%random|digits|3%>}`) is not valid JSON on its own — detokenising first turns
    *   it into plain digits (`{"a":482}`) before the JSON parser ever sees the literal token
    *   text. Defaults to `false` — resolving tokens is the caller's explicit choice, never
-   *   automatic (see `@controlium/cucumber`'s `request.steps.ts`, where this is the
-   *   `detokenised` step wording).
+   *   automatic (opt-in, e.g. via a `detokenised` keyword in a driver's own step wording).
    * @returns The final body string, plus the implied `Content-Type` (`undefined` for `text`).
    * @throws {Error} If `modifications` is given for a `'text'` (or default) body, or if
    *   `bodyKind` is anything other than the four recognised values.
@@ -1214,8 +1212,8 @@ export class APIUtils {
    *   {@link Detokeniser.doAsync} before being returned, same as the `Value` column's own
    *   `detokenise` verb resolves tokens in a cell's value. This method has no idea whether
    *   `path` is `JSON-Path` or `XPath` — that distinction, and which of the two settings
-   *   governs it, is the caller's job (see `@controlium/cucumber`'s `request.steps.ts`,
-   *   which resolves the right one before calling in and passes the result here). Defaults
+   *   governs it, is the caller's job: a driver resolves the right one before calling in
+   *   and passes the result here. Defaults
    *   to `true` — the opposite convention from {@link resolveLiteralRequestBody}'s own
    *   `detokenise` parameter, which defaults to `false`; these are two separately-decided
    *   settings, not a shared convention.

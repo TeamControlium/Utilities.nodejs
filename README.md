@@ -7,9 +7,9 @@
 
 **Status: work in progress.** Layer 1 of [Controlium](https://github.com/TeamControlium)
 ecosystem — foundational, tool-agnostic utilities that `@controlium/framework` and
-`@controlium/cucumber` build on. Some modules (`Mock`, `XmlUtils`, `YamlUtils`) newer and
+`@controlium/cucumberdriver` build on. Some modules (`Mock`, `XmlUtils`, `YamlUtils`) newer and
 less exercised in real test suites than others (`Utils`, `StringUtils`, `JsonUtils`,
-`Logger`); API shape across whole package still be expected to move.
+`Logger`); API shape across whole package still expected to move.
 
 Controlium is *ground-up* rewrite of test frameworks delivered for recent clients — themselves
 derived from TeamControlium .NET/Java frameworks and delivering high-test-count reliable/robust
@@ -41,7 +41,7 @@ import { Logger, LogLevels, Detokeniser, ValueExpression, Validate, Utils } from
 | `Detokeniser` | Resolves `<%verb\|arg\|arg%>`-style tokens embedded in strings (`random`, `date`, `timezone`, `diff`, `setting`, `base64`, `jwt`, `mockintercepts` built in; allows custom verbs via `addCallback`). Token boundary, delimiter, escape character, and max nesting depth are configurable. |
 | `ValueExpression` | Parses a single `source,cast:value` expression — convention used anywhere plain string, file's contents, or cast to `number`/`boolean`/`json` might be valid for same slot (header value, DataTable cell, etc.). |
 | `Validate` | Centralised comparison engine (`equals`/`contains`/`startswith`/`regexp`/etc., combinable as `CompareTypes` set) used by every assertion-shaped validation across framework, so comparison semantics grouped. |
-| `Utils` | General test-oriented grab-bag of generic helpers; settings resolution (`getSetting` — env var → npm config → context parameter → default, every source logged), file I/O, random values, type/shape assertions, environment variable snapshot/restore. etc |
+| `Utils` | General test-oriented grab-bag of generic helpers; settings resolution (`getSetting` — env var → npm config → context parameter → default, every source logged), file I/O, random values, type/shape assertions, environment variable snapshot/restore. |
 | `StringUtils` | Safe string manipulation utilities — trimming, splitting (plain and quote-aware), line-ending escapes, control-character cleanup. |
 | `JsonUtils` | Safe JSON querying (JSONPath-based), mutation, sentinel-based key deletion (`_undefined`/`_null`), and JSON/JSON5 parsing/validation. |
 | `XmlUtils` | XML parsing (to a `slimdom` `Document`), XPath querying, and formatting. |
@@ -54,7 +54,7 @@ import { Logger, LogLevels, Detokeniser, ValueExpression, Validate, Utils } from
 
 Package (as per all TeamControlium repos) follows specific, non-default set of
 conventions — defensive coding as baseline to ensure safety and handling of poorly
-behaved AUTs
+behaved AUTs.
 
 ## Development
 

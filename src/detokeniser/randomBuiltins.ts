@@ -22,9 +22,9 @@ import { findLeadingParenCall } from "./verbArgGrammar.js";
  * | `date(fromEpoch,toEpoch)` | date format | `<%random\|date(0,1700000000000)\|yyyy-MM-dd%>` | `1994-07-12` |
  *
  * `from(...)` has two distinct modes, chosen purely by whether its content opens with a
- * quote character (`'`/`"`) — see {@link parseFromQuotedStringList}'s own doc comment, and
- * `docs/design/random-from-quoted-string-lists.md`, for the full grammar, the fallback
- * behaviour when a quoted list is malformed, and why `<length>` means something different
+ * quote character (`'`/`"`) — see {@link parseFromQuotedStringList}'s own doc comment
+ * for the full grammar, the fallback behaviour when a quoted list is malformed, and why
+ * `<length>` means something different
  * (a cap, not an exact count) in that mode. The `<length>`/count is optional everywhere —
  * character-pool mode (from(<chars>)) and every named set default an omitted `<length>` to
  * `1` (a single random character), the same default every other random verb needing a count
@@ -128,8 +128,7 @@ function doRandomToken(context: Detokeniser.VerbContext): string {
         // unexpected character after a closing quote, trailing text after the closing
         // paren, etc.) — either way, fall back to the original character-pool parse over
         // the whole, unmodified from(...) text, exactly as if the leading-quote check had
-        // never run. See docs/design/random-from-quoted-string-lists.md for why this is a
-        // silent fallback rather than a thrown error.
+        // never run. Deliberately a silent fallback, not a thrown error.
         select = parseParenContent(typeAndLengthOrFormat[0], escapeChar);
         Log.writeLine(LogLevels.TestDebug, `random|from(...): using character-pool mode (pool [${select}])`);
       }
@@ -258,9 +257,7 @@ function splitRandomVerbArgs(tokenBody: string, delimiter: string, escapeChar: s
  * `undefined` on ANY parse failure — an unterminated quote, an unexpected character
  * immediately after a closing quote, or a `)` that ends an item list but isn't the very last
  * character of `content` (meaning something trails after it). `undefined` is the caller's
- * signal to fall back to the original character-pool parse instead of throwing — see
- * `docs/design/random-from-quoted-string-lists.md` for why a failure here isn't a thrown
- * error.
+ * signal to fall back to the original character-pool parse instead of throwing.
  *
  * Grammar (see the design doc for the full reasoning): one or more items, each `'...'` or
  * `"..."`, separated by `,`, with incidental whitespace tolerated around each comma and
